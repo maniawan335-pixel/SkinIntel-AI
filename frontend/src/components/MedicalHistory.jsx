@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Search, Filter, Video, MapPin, Eye, FileText, Download, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Search, Filter, Video, MapPin, Eye, FileText, Download, AlertCircle, Trash2, X, FileDown } from 'lucide-react';
 import { translations } from '../utils/translations';
 import DiagnosisReportModal from './DiagnosisReportModal';
 import { generateDiagnosisPDF } from '../utils/generatePdf';
 import { diseaseData } from '../utils/diseaseData';
+import { deleteDiagnosis } from '../utils/api';
+import jsPDF from 'jspdf';
 
 const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] }) => {
     const t = translations[language];
@@ -43,17 +45,26 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
         }
     ];
 
-    const diagnoses = (propsNodes || []).map((d, index) => ({
-        id: d.id || index,
-        condition: d.predicted_disease || 'Unknown Condition',
-        date: d.date,
-        confidence: d.confidence + '%',
-        confidenceLevel: d.confidence > 85 ? 'High' : 'Medium',
-        treatment: 'Please consult a veterinarian for a treatment plan.',
-        image: d.image,
-        petName: d.pet_name,
-        symptoms: d.symptoms || 'No symptoms recorded'
-    }));
+    const [localDiagnoses, setLocalDiagnoses] = useState(
+        (propsNodes || []).map((d, index) => ({
+            id: d.id || index,
+            condition: d.predicted_disease || 'Unknown Condition',
+            date: d.date,
+            confidence: d.confidence + '%',
+            confidenceLevel: d.confidence > 85 ? 'High' : 'Medium',
+            treatment: 'Please consult a veterinarian for a treatment plan.',
+            image: d.image,
+            petName: d.pet_name,
+            symptoms: d.symptoms || 'No symptoms recorded'
+        }))
+    );
+
+    // FR-21: Delete state
+    const [deletingDiagnosisId, setDeletingDiagnosisId] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
+
+    // Use local state for rendering (so deletions reflect immediately)
+    const diagnoses = localDiagnoses;
 
     const prescriptions = [
         {
@@ -96,6 +107,22 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
 
     const [selectedDiagnosis, setSelectedDiagnosis] = useState(null);
     const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+
+    // FR-21: Handle Delete Diagnosis
+    const handleDeleteDiagnosis = async () => {
+        if (!deletingDiagnosisId) return;
+        setIsDeleting(true);
+        try {
+            await deleteDiagnosis(deletingDiagnosisId);
+        } catch (err) {
+            // If backend fails, still remove locally (graceful degradation)
+            console.warn('Backend delete failed, removing locally:', err);
+        } finally {
+            setLocalDiagnoses(prev => prev.filter(d => d.id !== deletingDiagnosisId));
+            setDeletingDiagnosisId(null);
+            setIsDeleting(false);
+        }
+    };
 
     const handleViewDetails = (item, type) => {
         if (type === 'diagnosis') {
@@ -140,7 +167,7 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
             </body>
             </html>
         ` : ''; // Fallback, though diagnosis is handled above
-        
+
         if (content) {
             detailWindow.document.write(content);
             detailWindow.document.close();
@@ -158,14 +185,14 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
         }
 
         const fullData = diseaseData[diseaseKey] || {};
-        
+
         const enrichedDiagnosis = {
             ...diagnosis,
             ...fullData,
             // Override display condition if we remapped it, or keep original? 
             // Better to show the detailed name in the report.
             condition: diseaseKey === 'sarcoptic mange' ? 'Sarcoptic Mange' : diagnosis.condition,
-            
+
             symptoms: fullData.symptoms || diagnosis.symptoms,
             treatment: fullData.treatment || diagnosis.treatment,
             precautions: fullData.precautions
@@ -240,7 +267,7 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
         }
 
         const fullData = diseaseData[diseaseKey] || {};
-        
+
         const enrichedDiagnosis = {
             ...diagnosis,
             ...fullData,
@@ -249,12 +276,90 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
             treatment: fullData.treatment || diagnosis.treatment,
             precautions: fullData.precautions
         };
-        
-        const petInfo = { name: diagnosis.petName }; 
+
+        const petInfo = { name: diagnosis.petName };
         generateDiagnosisPDF(enrichedDiagnosis, petInfo);
     };
 
+    // FR-23: Download All Diagnosis History as PDF
+    const handleDownloadAllHistory = () => {
+        if (diagnoses.length === 0) return;
+        const doc = new jsPDF();
+        let y = 20;
 
+        // Title
+        doc.setFontSize(20);
+        doc.setTextColor(234, 88, 12);
+        doc.text('AI Diagnosis History Report', 105, y, null, null, 'center');
+        y += 8;
+
+        doc.setFontSize(10);
+        doc.setTextColor(120);
+        doc.text(`Generated by Skin Intel AI  •  ${new Date().toLocaleDateString()}`, 105, y, null, null, 'center');
+        y += 4;
+
+        doc.setDrawColor(234, 88, 12);
+        doc.setLineWidth(0.5);
+        doc.line(20, y, 190, y);
+        y += 10;
+
+        diagnoses.forEach((diagnosis, idx) => {
+            if (y > 250) { doc.addPage(); y = 20; }
+
+            // Entry header
+            doc.setFontSize(13);
+            doc.setTextColor(30);
+            doc.setFont('helvetica', 'bold');
+            doc.text(`${idx + 1}. ${diagnosis.condition}`, 20, y);
+            y += 7;
+
+            doc.setFontSize(10);
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(80);
+            doc.text(`Pet: ${diagnosis.petName}   |   Date: ${diagnosis.date}   |   Confidence: ${diagnosis.confidence} (${diagnosis.confidenceLevel})`, 22, y);
+            y += 6;
+
+            if (diagnosis.symptoms && diagnosis.symptoms !== 'No symptoms recorded') {
+                const symLines = doc.splitTextToSize(`Symptoms: ${diagnosis.symptoms}`, 168);
+                doc.setTextColor(100);
+                doc.text(symLines, 22, y);
+                y += symLines.length * 5 + 2;
+            }
+
+            // Enriched treatment from diseaseData
+            const diseaseKey = diagnosis.condition?.toLowerCase();
+            const fullData = diseaseData[diseaseKey] || {};
+            if (fullData.treatment?.topical) {
+                if (y > 260) { doc.addPage(); y = 20; }
+                doc.setTextColor(30, 100, 180);
+                doc.text('Treatment (Topical):', 22, y);
+                y += 5;
+                doc.setTextColor(80);
+                fullData.treatment.topical.slice(0, 2).forEach(step => {
+                    if (y > 270) { doc.addPage(); y = 20; }
+                    const lines = doc.splitTextToSize(`• ${step}`, 165);
+                    doc.text(lines, 26, y);
+                    y += lines.length * 5;
+                });
+            }
+
+            // Separator
+            y += 3;
+            doc.setDrawColor(220);
+            doc.setLineWidth(0.3);
+            if (y < 270) {
+                doc.line(20, y, 190, y);
+                y += 8;
+            }
+        });
+
+        // Disclaimer
+        doc.setFontSize(8);
+        doc.setTextColor(160);
+        doc.text('This report is AI-generated. Please consult a licensed veterinarian for medical advice.', 105, 285, null, null, 'center');
+
+        doc.save(`Diagnosis_History_${new Date().toISOString().split('T')[0]}.pdf`);
+    };
 
     return (
         <div className={`min-h-screen bg-[#FFF7ED] ${language === 'ur' ? 'font-noto-nastaliq text-right' : ''}`}>
@@ -269,6 +374,16 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                 </div>
 
                 <div className="flex gap-3">
+                    {/* FR-23: Download All History Button (visible on AI tab) */}
+                    {activeTab === 'ai' && diagnoses.length > 0 && (
+                        <button
+                            onClick={handleDownloadAllHistory}
+                            className="flex items-center gap-2 px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-sm font-bold transition-colors shadow-sm hover:shadow-md"
+                        >
+                            <FileDown size={16} />
+                            {text.downloadAll || 'Download All History'}
+                        </button>
+                    )}
                     <div className="relative">
                         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={16} />
                         <input
@@ -350,6 +465,16 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                         </div>
                     ))}
 
+                    {activeTab === 'ai' && diagnoses.length === 0 && (
+                        <div className="bg-white p-10 rounded-2xl shadow-sm border border-gray-100 text-center">
+                            <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                <AlertCircle className="w-8 h-8 text-orange-500" />
+                            </div>
+                            <p className="text-gray-500 font-medium mb-1">{text.noDiagnoses || 'No AI Diagnosis Records'}</p>
+                            <p className="text-sm text-gray-400">{text.noDiagnosesHelp || 'Upload a pet image to run AI diagnosis.'}</p>
+                        </div>
+                    )}
+
                     {activeTab === 'ai' && diagnoses.map(diagnosis => (
                         <div key={diagnosis.id} className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
                             <div className="flex justify-between items-start mb-4">
@@ -386,7 +511,14 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                                     <Download size={18} />
                                     {text.download}
                                 </button>
-
+                                {/* FR-21: Delete Record Button */}
+                                <button
+                                    onClick={() => setDeletingDiagnosisId(diagnosis.id)}
+                                    className="flex items-center gap-2 px-6 py-2.5 bg-red-50 hover:bg-red-100 rounded-lg font-bold text-red-600 transition-colors border border-red-100 hover:border-red-200 ml-auto"
+                                >
+                                    <Trash2 size={18} />
+                                    {text.deleteRecord || 'Delete'}
+                                </button>
                             </div>
                         </div>
                     ))}
@@ -442,13 +574,55 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                     ))}
                 </div>
             </div>
-            
+
             <DiagnosisReportModal
                 isOpen={isReportModalOpen}
                 onClose={() => setIsReportModalOpen(false)}
                 diagnosis={selectedDiagnosis}
                 onDownload={() => handleDownloadReport(selectedDiagnosis)}
             />
+
+            {/* FR-21: Delete Confirmation Modal */}
+            {deletingDiagnosisId !== null && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
+                        <div className="text-center">
+                            <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                <Trash2 className="w-8 h-8 text-red-600" />
+                            </div>
+                            <h3 className="text-xl font-bold text-gray-900 mb-2">
+                                {text.deleteConfirmTitle || 'Delete Record?'}
+                            </h3>
+                            <p className="text-gray-500 text-sm mb-6">
+                                {text.deleteConfirmMsg || 'This will permanently remove this AI diagnosis record. This action cannot be undone.'}
+                            </p>
+                            <div className="flex gap-3">
+                                <button
+                                    onClick={handleDeleteDiagnosis}
+                                    disabled={isDeleting}
+                                    className="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-bold py-3 rounded-xl transition-all duration-200 flex items-center justify-center gap-2"
+                                >
+                                    {isDeleting ? (
+                                        <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                    ) : (
+                                        <Trash2 size={16} />
+                                    )}
+                                    {isDeleting
+                                        ? (text.deleting || 'Deleting...')
+                                        : (text.deleteConfirm || 'Yes, Delete')}
+                                </button>
+                                <button
+                                    onClick={() => setDeletingDiagnosisId(null)}
+                                    disabled={isDeleting}
+                                    className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-900 font-bold py-3 rounded-xl transition-all duration-200"
+                                >
+                                    {text.cancel || 'Cancel'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

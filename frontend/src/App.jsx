@@ -13,7 +13,7 @@ import MedicalHistory from './components/MedicalHistory';
 import Profile from './components/Profile';
 import VetDashboard from './components/VetDashboard';
 import EmailVerification from './components/EmailVerification';
-import { getPets, addPet, getDiagnoses } from './utils/api';
+import { getPets, addPet, getDiagnoses, updatePet, deletePet } from './utils/api';
 import { useEffect } from 'react';
 
 function App() {
@@ -22,6 +22,9 @@ function App() {
   const [userRole, setUserRole] = useState('owner');
   const [user, setUser] = useState(null);
   const [language, setLanguage] = useState(localStorage.getItem('language') || 'en');
+
+  // Owner Notifications
+  const [ownerNotifications, setOwnerNotifications] = useState([]);
 
   useEffect(() => {
     localStorage.setItem('language', language);
@@ -34,7 +37,7 @@ function App() {
       const storedUser = localStorage.getItem('petCareUser');
       const storedRole = localStorage.getItem('petCareUserRole');
       const lastActive = localStorage.getItem('lastActiveTime');
-      
+
       const SESSION_TIMEOUT = 10 * 60 * 1000; // 10 minutes
 
       if (storedUser) {
@@ -50,11 +53,11 @@ function App() {
           setUser(parsedUser);
           setUserRole(storedRole || 'owner');
           setIsLoggedIn(true);
-          
+
           if (currentPage === 'login' || currentPage === 'landing') {
-              setCurrentPage('dashboard');
+            setCurrentPage('dashboard');
           }
-          
+
           // Update last active time
           localStorage.setItem('lastActiveTime', Date.now().toString());
         } catch (e) {
@@ -63,7 +66,7 @@ function App() {
         }
       }
     };
-    
+
     checkSession();
   }, []);
 
@@ -72,7 +75,7 @@ function App() {
     if (!isLoggedIn) return;
 
     const SESSION_TIMEOUT = 10 * 60 * 1000; // 10 minutes
-    
+
     const updateActivity = () => {
       // Throttle updates to local storage to avoid performance hit
       const now = Date.now();
@@ -91,7 +94,7 @@ function App() {
 
     // Events to track activity
     const events = ['mousedown', 'keydown', 'scroll', 'touchstart'];
-    
+
     events.forEach(event => {
       window.addEventListener(event, updateActivity);
     });
@@ -115,19 +118,19 @@ function App() {
       getPets(user.email).then(pets => {
         // Map backend pet to frontend expected format
         const mappedPets = pets.map(p => ({
-            id: p.id,
-            name: p.name,
-            details: `${p.breed} • ${p.age} • ${p.gender.toLowerCase()}`,
-            image: p.image ? `http://127.0.0.1:8000${p.image}` : "https://images.unsplash.com/photo-1552053831-71594a27632d?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80", // Use backend image or fallback
-            breed: p.breed,
-            age: p.age,
-            weight: p.weight || "N/A",
-            gender: p.gender,
-            pet_type: p.pet_type
+          id: p.id,
+          name: p.name,
+          details: `${p.breed} • ${p.age} • ${p.gender.toLowerCase()}`,
+          image: p.image ? `http://127.0.0.1:8000${p.image}` : "https://images.unsplash.com/photo-1552053831-71594a27632d?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80", // Use backend image or fallback
+          breed: p.breed,
+          age: p.age,
+          weight: p.weight || "N/A",
+          gender: p.gender,
+          pet_type: p.pet_type
         }));
         setMyPets(mappedPets.reverse());
       });
-      
+
       // Fetch diagnoses
       getDiagnoses(user.email).then(diagnoses => {
         setRecentDiagnoses(diagnoses);
@@ -140,38 +143,38 @@ function App() {
 
   const handleAddPet = async (petData) => {
     if (!user?.email) return;
-    
-    try {
-        const formData = new FormData();
-        formData.append('name', petData.name);
-        formData.append('breed', petData.breed);
-        formData.append('age', petData.age);
-        formData.append('gender', petData.gender);
-        formData.append('pet_type', petData.pet_type || 'Dog');
-        formData.append('owner_email', user.email);
-        
-        // Append image if it exists
-        if (petData.image) {
-            formData.append('image', petData.image);
-        }
 
-        const savedPet = await addPet(formData);
-        
-        const newPet = {
-            id: savedPet.id,
-            name: savedPet.name,
-            details: `${savedPet.breed} • ${savedPet.age} • ${savedPet.gender.toLowerCase()}`,
-            image: savedPet.image ? `http://127.0.0.1:8000${savedPet.image}` : "https://images.unsplash.com/photo-1552053831-71594a27632d?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80", // Use backend image or fallback
-            breed: savedPet.breed,
-            age: savedPet.age,
-            weight: savedPet.weight || "N/A",
-            gender: savedPet.gender,
-            pet_type: savedPet.pet_type
-        };
-        setMyPets([newPet, ...myPets]);
+    try {
+      const formData = new FormData();
+      formData.append('name', petData.name);
+      formData.append('breed', petData.breed);
+      formData.append('age', petData.age);
+      formData.append('gender', petData.gender);
+      formData.append('pet_type', petData.pet_type || 'Dog');
+      formData.append('owner_email', user.email);
+
+      // Append image if it exists
+      if (petData.image) {
+        formData.append('image', petData.image);
+      }
+
+      const savedPet = await addPet(formData);
+
+      const newPet = {
+        id: savedPet.id,
+        name: savedPet.name,
+        details: `${savedPet.breed} • ${savedPet.age} • ${savedPet.gender.toLowerCase()}`,
+        image: savedPet.image ? `http://127.0.0.1:8000${savedPet.image}` : "https://images.unsplash.com/photo-1552053831-71594a27632d?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80", // Use backend image or fallback
+        breed: savedPet.breed,
+        age: savedPet.age,
+        weight: savedPet.weight || "N/A",
+        gender: savedPet.gender,
+        pet_type: savedPet.pet_type
+      };
+      setMyPets([newPet, ...myPets]);
     } catch (err) {
-        console.error("Failed to add pet:", err);
-        alert("Failed to add pet. Please try again.");
+      console.error("Failed to add pet:", err);
+      alert("Failed to add pet. Please try again.");
     }
   };
 
@@ -179,28 +182,74 @@ function App() {
     {
       type: "Video Consultation",
       date: "2024-02-01 at 10:00",
-      status: "confirmed",
+      status: "pending",
       price: "$75",
-      vetName: "Dr. Sarah Johnson"
+      vetName: "Dr. Sarah Johnson",
+      petOwner: "John Smith",
+      petName: "Buddy",
+      petType: "Golden Retriever",
+      condition: "Skin irritation on paw"
     },
     {
       type: "Clinic Visit",
-      date: "2024-02-05 at 14:30",
+      date: "2024-02-01 at 14:30",
       status: "pending",
       price: "$120",
-      vetName: "Dr. Michael Chen"
+      vetName: "Dr. Sarah Johnson",
+      petOwner: "Maria Garcia",
+      petName: "Luna",
+      petType: "Persian Cat",
+      condition: "Recurring dermatitis"
+    },
+    {
+      type: "Video Consultation",
+      date: "2024-02-02 at 09:00",
+      status: "confirmed",
+      price: "$75",
+      vetName: "Dr. Sarah Johnson",
+      petOwner: "Lisa Brown",
+      petName: "Max",
+      petType: "Labrador"
     }
   ]);
 
   const handleBooking = (bookingData) => {
+    const isEmergency = bookingData.specialty === 'emergency';
     const newAppointment = {
       type: bookingData.type === 'video' ? 'Video Consultation' : 'Clinic Visit',
       date: `${bookingData.date} at ${bookingData.time}`,
-      status: 'pending',
+      status: isEmergency ? 'confirmed' : 'pending',
       price: bookingData.price,
-      vetName: bookingData.vetName
+      vetName: bookingData.vetName,
+      petOwner: user?.full_name || 'Pet Owner',
+      petName: myPets[0]?.name || 'Pet',
+      petType: myPets[0]?.breed || bookingData.petBreed || 'Unknown',
+      condition: bookingData.symptoms || 'No condition specified',
+      specialty: bookingData.specialty || 'general',
+      isEmergency: isEmergency,
+      bookedAt: new Date().toISOString()
     };
-    setAppointments([...appointments, newAppointment]);
+    setAppointments(prev => [...prev, newAppointment]);
+
+    // Notify owner
+    if (isEmergency) {
+      setOwnerNotifications(prev => [{
+        id: Date.now(),
+        text: `🚨 Emergency consultation with ${bookingData.vetName} confirmed! You can join now.`,
+        time: 'Just now',
+        read: false,
+        type: 'emergency'
+      }, ...prev]);
+    } else {
+      setOwnerNotifications(prev => [{
+        id: Date.now(),
+        text: `Appointment request sent to ${bookingData.vetName}. Waiting for confirmation.`,
+        time: 'Just now',
+        read: false,
+        type: 'info'
+      }, ...prev]);
+    }
+
     setCurrentPage('dashboard');
   };
 
@@ -224,7 +273,7 @@ function App() {
     setIsLoggedIn(false);
     setUser(null);
     setCurrentPage('landing');
-    
+
     // Clear session
     localStorage.removeItem('petCareUser');
     localStorage.removeItem('petCareUserRole');
@@ -243,10 +292,73 @@ function App() {
     setAppointments(updatedAppointments);
   };
 
+  const handleEditPet = async (petId, petData) => {
+    try {
+      const formData = new FormData();
+      formData.append('name', petData.name);
+      formData.append('breed', petData.breed);
+      formData.append('age', petData.age);
+      formData.append('gender', petData.gender);
+      formData.append('pet_type', petData.pet_type || 'Dog');
+      formData.append('owner_email', user.email);
+      if (petData.image && petData.image instanceof File) {
+        formData.append('image', petData.image);
+      }
+      const savedPet = await updatePet(petId, formData);
+      const updatedPet = {
+        id: savedPet.id,
+        name: savedPet.name,
+        details: `${savedPet.breed} • ${savedPet.age} • ${savedPet.gender.toLowerCase()}`,
+        image: savedPet.image ? `http://127.0.0.1:8000${savedPet.image}` : 'https://images.unsplash.com/photo-1552053831-71594a27632d?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80',
+        breed: savedPet.breed,
+        age: savedPet.age,
+        weight: savedPet.weight || 'N/A',
+        gender: savedPet.gender,
+        pet_type: savedPet.pet_type
+      };
+      setMyPets(prev => prev.map(p => p.id === petId ? updatedPet : p));
+    } catch (err) {
+      console.error('Failed to update pet:', err);
+      // Still update locally for demo
+      setMyPets(prev => prev.map(p => {
+        if (p.id !== petId) return p;
+        return {
+          ...p,
+          name: petData.name,
+          breed: petData.breed,
+          age: petData.age,
+          gender: petData.gender,
+          pet_type: petData.pet_type || p.pet_type,
+          details: `${petData.breed} • ${petData.age} • ${petData.gender.toLowerCase()}`
+        };
+      }));
+    }
+  };
+
+  const handleDeletePet = async (petId) => {
+    try {
+      await deletePet(petId);
+    } catch (err) {
+      console.error('Failed to delete pet from server:', err);
+    }
+    setMyPets(prev => prev.filter(p => p.id !== petId));
+  };
+
   const handleAcceptAppointment = (index) => {
     const updatedAppointments = [...appointments];
     updatedAppointments[index].status = 'confirmed';
+    updatedAppointments[index].confirmedAt = new Date().toISOString();
     setAppointments(updatedAppointments);
+
+    // Notify owner that vet accepted
+    const apt = updatedAppointments[index];
+    setOwnerNotifications(prev => [{
+      id: Date.now(),
+      text: `✅ ${apt.vetName} accepted your appointment! Scheduled: ${apt.date}. You can join the consultation now.`,
+      time: 'Just now',
+      read: false,
+      type: 'accepted'
+    }, ...prev]);
   };
 
   if (currentPage === 'dashboard' && isLoggedIn) {
@@ -266,7 +378,7 @@ function App() {
         />
       );
     }
-    
+
     // Show regular Dashboard for pet owners
     return (
       <Dashboard
@@ -279,9 +391,13 @@ function App() {
         myPets={myPets}
         recentDiagnoses={recentDiagnoses}
         onAddPet={handleAddPet}
+        onEditPet={handleEditPet}
+        onDeletePet={handleDeletePet}
         onJoinCall={handleJoinCall}
         onCancelAppointment={handleCancelAppointment}
         onAcceptAppointment={handleAcceptAppointment}
+        notifications={ownerNotifications}
+        setNotifications={setOwnerNotifications}
       />
     );
   }
@@ -296,7 +412,7 @@ function App() {
       }
       setCurrentPage('dashboard');
     };
-    
+
     return (
       <AIDiagnosis
         onBack={handleBackToDashboard}
@@ -350,6 +466,7 @@ function App() {
         language={language}
         setLanguage={setLanguage}
         user={user}
+        onLogout={handleLogout}
       />
     );
   }

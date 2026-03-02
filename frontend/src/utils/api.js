@@ -88,6 +88,64 @@ export const addPet = async (petData) => {
     }
 };
 
+export const updatePet = async (petId, petData) => {
+    try {
+        let config = {};
+        if (petData instanceof FormData) {
+            config = { headers: { 'Content-Type': 'multipart/form-data' } };
+        }
+        const response = await api.put(`/pets/${petId}/`, petData, config);
+        return response.data;
+    } catch (error) {
+        throw new Error(JSON.stringify(error.response?.data || error.message));
+    }
+};
+
+export const deletePet = async (petId) => {
+    try {
+        await api.delete(`/pets/${petId}/`);
+        return true;
+    } catch (error) {
+        throw new Error(JSON.stringify(error.response?.data || error.message));
+    }
+};
+
+// User Profile
+export const updateProfile = async (email, profileData) => {
+    try {
+        let config = {};
+        let data = profileData;
+        if (profileData instanceof FormData) {
+            config = { headers: { 'Content-Type': 'multipart/form-data' } };
+        }
+        const response = await api.put(`/accounts/profile/?email=${email}`, data, config);
+        return response.data;
+    } catch (error) {
+        throw new Error(JSON.stringify(error.response?.data || error.message));
+    }
+};
+
+export const changePassword = async (email, currentPassword, newPassword) => {
+    try {
+        const response = await api.post('/accounts/change-password/', {
+            email,
+            current_password: currentPassword,
+            new_password: newPassword
+        });
+        return response.data;
+    } catch (error) {
+        throw new Error(JSON.stringify(error.response?.data || error.message));
+    }
+};
+
+export const deleteAccount = async (email, password) => {
+    try {
+        const response = await api.post('/accounts/delete/', { email, password });
+        return response.data;
+    } catch (error) {
+        throw new Error(JSON.stringify(error.response?.data || error.message));
+    }
+};
 
 // Diagnosis
 export const predictDisease = async (formData) => {
@@ -110,6 +168,16 @@ export const getDiagnoses = async (email) => {
     } catch (error) {
         console.error("Error fetching diagnoses:", error);
         return [];
+    }
+};
+
+export const deleteDiagnosis = async (id) => {
+    try {
+        await api.delete(`/diagnosis/history/${id}/`);
+        return true;
+    } catch (error) {
+        console.error("Error deleting diagnosis:", error);
+        throw new Error(JSON.stringify(error.response?.data || error.message));
     }
 };
 

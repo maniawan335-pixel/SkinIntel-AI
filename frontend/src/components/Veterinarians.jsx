@@ -193,7 +193,10 @@ const Veterinarians = ({ onBack, language = 'en', onBookAppointment }) => {
                                                 <Calendar size={18} />
                                                 {vetsText.book}
                                             </button>
-                                            <button className="px-4 border border-gray-200 text-gray-700 font-bold py-3 rounded-xl hover:bg-gray-50 transition-colors flex items-center gap-2">
+                                            <button
+                                                onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(vet.address)}`, '_blank')}
+                                                className="px-4 border border-gray-200 text-gray-700 font-bold py-3 rounded-xl hover:bg-gray-50 hover:border-orange-300 hover:text-orange-600 transition-colors flex items-center gap-2"
+                                            >
                                                 <Navigation size={18} />
                                                 {vetsText.directions}
                                             </button>

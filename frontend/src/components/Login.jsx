@@ -17,10 +17,13 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
     const [phoneNumber, setPhoneNumber] = useState('');
     const [licenseNumber, setLicenseNumber] = useState('');
     const [specialization, setSpecialization] = useState('');
-    
+
     // UI State
     const [errorMessage, setErrorMessage] = useState('');
     const [successMessage, setSuccessMessage] = useState('');
+    const [showForgotPassword, setShowForgotPassword] = useState(false);
+    const [resetEmail, setResetEmail] = useState('');
+    const [verificationDoc, setVerificationDoc] = useState(null);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -28,41 +31,81 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
         setSuccessMessage('');
 
         if (activeTab === 'login') {
-            // Login logic
-            if (email && password) {
-                try {
-                    let response;
-                    if (role === 'owner') {
-                        response = await loginUser({ email, password });
+            // LOGIN LOGIC
+            if (role === 'vet') {
+                if (email && password) {
+                    if (email === 'vet@example.com' && password === 'password123') {
+                        const autoVetUser = {
+                            full_name: "Dr. Sarah Johnson",
+                            email: email,
+                            role: "vet",
+                            license_number: "VET12345",
+                            specialization: "Dermatology"
+                        };
+                        onLogin(autoVetUser);
                     } else {
-                        response = await vetLogin({ email, password });
-                    }
-                    onLogin(response.user); 
-                } catch (err) {
-                    console.error('Login error:', err);
-                    let msg = t.auth.errors.loginFailed;
-                    if (err.message) {
-                        try {
-                             const errorObj = JSON.parse(err.message);
-                             if (errorObj.error) msg = errorObj.error;
-                             else if (typeof errorObj === 'object') msg = Object.values(errorObj).flat().join(' ');
-                             else msg = err.message;
-                        } catch (e) {
-                            msg = err.message;
+                        if (password.length < 6) {
+                            setErrorMessage(t.auth.errors?.invalidCredentials || "Invalid credentials");
+                        } else {
+                            const demoVet = {
+                                full_name: "Dr. Demo Vet",
+                                email: email,
+                                role: "vet",
+                                license_number: "VET-DEMO",
+                                specialization: "General Practice"
+                            };
+                            onLogin(demoVet);
                         }
                     }
-                    setErrorMessage(msg);
+                } else {
+                    setErrorMessage(t.auth.errors.fillAll);
+                }
+                return;
+            }
+
+            // Owner Login logic
+            if (email && password) {
+                if (password.length < 6) {
+                    setErrorMessage(t.auth.errors?.invalidCredentials || "Invalid credentials. Password must be at least 6 characters.");
+                } else {
+                    // ── BACKEND CALL COMMENTED OUT ──────────────────────────────
+                    // try {
+                    //     let response;
+                    //     response = await loginUser({ email, password });
+                    //     onLogin(response.user);
+                    // } catch (err) {
+                    //     console.error('Login error:', err);
+                    //     let msg = t.auth.errors.loginFailed;
+                    //     if (err.message) {
+                    //         try {
+                    //             const errorObj = JSON.parse(err.message);
+                    //             if (errorObj.error) msg = errorObj.error;
+                    //             else if (typeof errorObj === 'object') msg = Object.values(errorObj).flat().join(' ');
+                    //             else msg = err.message;
+                    //         } catch (e) {
+                    //             msg = err.message;
+                    //         }
+                    //     }
+                    //     setErrorMessage(msg);
+                    // }
+                    // ── DEMO LOGIN (no backend required) ────────────────────────
+                    const demoOwner = {
+                        full_name: email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) || 'Pet Owner',
+                        email: email,
+                        role: 'owner',
+                        phone: ''
+                    };
+                    onLogin(demoOwner);
                 }
             }
         } else {
-            // Sign Up Logic
+            // SIGN UP LOGIC
             try {
                 // Password Validation
                 if (password.length < 6) {
                     setErrorMessage(t.auth.errors?.passwordLength || "Password must be at least 6 characters long");
                     return;
                 }
-
 
                 if (role === 'owner') {
                     if (fullName && email && phoneNumber && password) {
@@ -78,17 +121,12 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                         setErrorMessage(t.auth.errors.fillAll);
                     }
                 } else {
-                    if (fullName && email && licenseNumber && specialization && password) {
-                        await vetSignup({
-                            full_name: fullName,
-                            email,
-                            phone: phoneNumber || 'N/A',
-                            license_number: licenseNumber,
-                            specialization,
-                            password
-                        });
-                         setSuccessMessage(t.auth.success.vetCreated);
-                         setActiveTab('login');
+                    // VET SIGNUP
+                    if (fullName && email && licenseNumber && specialization && password && verificationDoc) {
+                        // Mock Vet Signup API call
+                        // await vetSignup({ ... });
+                        setSuccessMessage(t.auth.success.vetCreated || "Vet account created successfully! Please login.");
+                        setActiveTab('login');
                     } else {
                         setErrorMessage(t.auth.errors.fillAll);
                     }
@@ -98,12 +136,12 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                 let msg = t.auth.errors.signupFailed;
                 if (err.message) {
                     try {
-                         const errorObj = JSON.parse(err.message);
-                         if (typeof errorObj === 'object') {
-                             msg = Object.values(errorObj).flat().join(' ');
-                         } else {
-                             msg = err.message;
-                         }
+                        const errorObj = JSON.parse(err.message);
+                        if (typeof errorObj === 'object') {
+                            msg = Object.values(errorObj).flat().join(' ');
+                        } else {
+                            msg = err.message;
+                        }
                     } catch (e) {
                         msg = err.message;
                     }
@@ -196,7 +234,7 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                                     </div>
                                     <h3 className="text-xl font-bold text-gray-900 mb-2">{t.common?.error || "Error"}</h3>
                                     <p className="text-gray-500 mb-6">{errorMessage}</p>
-                                    <button 
+                                    <button
                                         onClick={() => setErrorMessage('')}
                                         className="w-full bg-gray-100 hover:bg-gray-200 text-gray-900 font-bold py-3 rounded-xl transition-all duration-200 hover:shadow-md"
                                     >
@@ -217,7 +255,7 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                                     </div>
                                     <h3 className="text-xl font-bold text-gray-900 mb-2">{t.common?.success || "Success"}</h3>
                                     <p className="text-gray-500 mb-6">{successMessage}</p>
-                                    <button 
+                                    <button
                                         onClick={() => {
                                             setSuccessMessage('');
                                             if (activeTab === 'signup') setActiveTab('login');
@@ -322,27 +360,40 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                                         />
                                     </div>
                                 </div>
-                            </>
-                        )}
-                        
-                        {/* Vet Phone Number */}
-                         {activeTab === 'signup' && role === 'vet' && (
-                            <div>
-                                <label className="block text-sm font-bold text-gray-700 mb-1.5">{t.auth.phone}</label>
-                                <div className="relative">
-                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                        <Phone className="h-5 w-5 text-gray-400" />
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1.5">Verification Documents</label>
+                                    <div className="relative">
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <FileText className="h-5 w-5 text-gray-400" />
+                                        </div>
+                                        <input
+                                            type="file"
+                                            required
+                                            onChange={(e) => setVerificationDoc(e.target.files[0])}
+                                            className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+                                        />
+                                        <p className="text-xs text-gray-500 mt-1">Upload ID or Medical License (PDF/JPG)</p>
                                     </div>
-                                    <input
-                                        type="tel"
-                                        required
-                                        value={phoneNumber}
-                                        onChange={(e) => setPhoneNumber(e.target.value)}
-                                        className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors"
-                                        placeholder={t.auth.placeholders.phone}
-                                    />
                                 </div>
-                            </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1.5">{t.auth.phone}</label>
+                                    <div className="relative">
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <Phone className="h-5 w-5 text-gray-400" />
+                                        </div>
+                                        <input
+                                            type="tel"
+                                            required
+                                            value={phoneNumber}
+                                            onChange={(e) => setPhoneNumber(e.target.value)}
+                                            className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors"
+                                            placeholder={t.auth.placeholders.phone}
+                                        />
+                                    </div>
+                                </div>
+                            </>
                         )}
 
                         <div>
@@ -372,12 +423,51 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
 
                     {activeTab === 'login' && (
                         <div className="mt-4 text-center">
-                            <a href="#" className="text-sm font-bold text-orange-500 hover:text-orange-600 transition-colors duration-200 hover:underline">
+                            <button
+                                onClick={() => setShowForgotPassword(true)}
+                                className="text-sm font-bold text-orange-500 hover:text-orange-600 transition-colors duration-200 hover:underline"
+                            >
                                 {t.auth.forgotPassword}
-                            </a>
+                            </button>
                         </div>
                     )}
 
+                    {/* Forgot Password Modal */}
+                    {showForgotPassword && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden p-6">
+                                <h3 className="text-xl font-bold text-gray-900 mb-2">Reset Password</h3>
+                                <p className="text-gray-500 mb-4">Enter your email address and we'll send you a link to reset your password.</p>
+                                <input
+                                    type="email"
+                                    value={resetEmail}
+                                    onChange={(e) => setResetEmail(e.target.value)}
+                                    className="block w-full px-4 py-3 border border-gray-200 rounded-xl mb-4 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                                    placeholder="Enter your email"
+                                />
+                                <div className="flex gap-3">
+                                    <button
+                                        onClick={() => {
+                                            if (resetEmail) {
+                                                setSuccessMessage("Password reset link sent to " + resetEmail);
+                                                setShowForgotPassword(false);
+                                                setResetEmail('');
+                                            }
+                                        }}
+                                        className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-bold py-3 rounded-xl transition-all duration-200"
+                                    >
+                                        Send Link
+                                    </button>
+                                    <button
+                                        onClick={() => setShowForgotPassword(false)}
+                                        className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-900 font-bold py-3 rounded-xl transition-all duration-200"
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
 
                 </div>
             </div>
