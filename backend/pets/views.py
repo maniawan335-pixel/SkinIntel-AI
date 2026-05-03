@@ -9,16 +9,18 @@ from .serializers import PetSerializer
 @parser_classes([MultiPartParser, FormParser, JSONParser])
 def pet_list(request):
     if request.method == 'GET':
-        email = request.query_params.get('email')
-        if not email:
-            return Response({'error': 'Email parameter is required'}, status=status.HTTP_400_BAD_REQUEST)
+        email = request.user.email
         
         pets = Pet.objects.filter(owner_email=email)
         serializer = PetSerializer(pets, many=True)
         return Response(serializer.data)
 
     elif request.method == 'POST':
-        serializer = PetSerializer(data=request.data)
+        data = request.data.copy()
+        if 'owner_email' not in data:
+            data['owner_email'] = request.user.email
+            
+        serializer = PetSerializer(data=data)
         if serializer.is_valid():
             serializer.save()
             return Response(serializer.data, status=status.HTTP_201_CREATED)

@@ -6,6 +6,7 @@ urlpatterns = [
     path('api/accounts/', include('accounts.urls')),
     path('api/diagnosis/', include('diagnosis.urls')),
     path('api/', include('pets.urls')),
+    path('api/', include('payments.urls')),
 ]
 
 from django.conf import settings

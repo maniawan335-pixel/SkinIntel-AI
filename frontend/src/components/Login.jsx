@@ -2,9 +2,13 @@ import React, { useState } from 'react';
 import { Mail, Lock, Facebook, User, Phone, ArrowLeft, FileText, Stethoscope, AlertTriangle, CheckCircle } from 'lucide-react';
 import { signupUser, vetSignup, loginUser, vetLogin } from '../utils/api';
 import { translations } from '../utils/translations';
+import { VET_SPECIALTIES } from '../utils/constants';
+import { ChevronDown, X, Check } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 
 const Login = ({ onLogin, onHome, language = 'en' }) => {
     const t = translations[language];
+    const { login } = useAuth();
     const [role, setRole] = useState('owner'); // 'owner' or 'vet'
     const [activeTab, setActiveTab] = useState('login'); // 'login' or 'signup'
 
@@ -24,6 +28,8 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
     const [showForgotPassword, setShowForgotPassword] = useState(false);
     const [resetEmail, setResetEmail] = useState('');
     const [verificationDoc, setVerificationDoc] = useState(null);
+    const [showSpecialtyDropdown, setShowSpecialtyDropdown] = useState(false);
+    const [selectedSpecialties, setSelectedSpecialties] = useState([]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -34,68 +40,51 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
             // LOGIN LOGIC
             if (role === 'vet') {
                 if (email && password) {
-                    if (email === 'vet@example.com' && password === 'password123') {
-                        const autoVetUser = {
-                            full_name: "Dr. Sarah Johnson",
-                            email: email,
-                            role: "vet",
-                            license_number: "VET12345",
-                            specialization: "Dermatology"
-                        };
-                        onLogin(autoVetUser);
-                    } else {
-                        if (password.length < 6) {
-                            setErrorMessage(t.auth.errors?.invalidCredentials || "Invalid credentials");
-                        } else {
-                            const demoVet = {
-                                full_name: "Dr. Demo Vet",
-                                email: email,
-                                role: "vet",
-                                license_number: "VET-DEMO",
-                                specialization: "General Practice"
-                            };
-                            onLogin(demoVet);
+                    try {
+                        let response = await vetLogin({ email, password });
+                        login(response.user, response.tokens);
+                        onLogin();
+                    } catch (err) {
+                        console.error('Vet Login error:', err);
+                        let msg = t.auth.errors?.loginFailed || 'Login failed';
+                        if (err.message) {
+                            try {
+                                const errorObj = JSON.parse(err.message);
+                                if (errorObj.error) msg = errorObj.error;
+                                else if (typeof errorObj === 'object') msg = Object.values(errorObj).flat().join(' ');
+                                else msg = err.message;
+                            } catch (e) {
+                                msg = err.message;
+                            }
                         }
+                        setErrorMessage(msg);
                     }
                 } else {
-                    setErrorMessage(t.auth.errors.fillAll);
+                    setErrorMessage(t.auth.errors?.fillAll || "Please fill all fields");
                 }
                 return;
             }
 
             // Owner Login logic
             if (email && password) {
-                if (password.length < 6) {
-                    setErrorMessage(t.auth.errors?.invalidCredentials || "Invalid credentials. Password must be at least 6 characters.");
-                } else {
-                    // ── BACKEND CALL COMMENTED OUT ──────────────────────────────
-                    // try {
-                    //     let response;
-                    //     response = await loginUser({ email, password });
-                    //     onLogin(response.user);
-                    // } catch (err) {
-                    //     console.error('Login error:', err);
-                    //     let msg = t.auth.errors.loginFailed;
-                    //     if (err.message) {
-                    //         try {
-                    //             const errorObj = JSON.parse(err.message);
-                    //             if (errorObj.error) msg = errorObj.error;
-                    //             else if (typeof errorObj === 'object') msg = Object.values(errorObj).flat().join(' ');
-                    //             else msg = err.message;
-                    //         } catch (e) {
-                    //             msg = err.message;
-                    //         }
-                    //     }
-                    //     setErrorMessage(msg);
-                    // }
-                    // ── DEMO LOGIN (no backend required) ────────────────────────
-                    const demoOwner = {
-                        full_name: email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) || 'Pet Owner',
-                        email: email,
-                        role: 'owner',
-                        phone: ''
-                    };
-                    onLogin(demoOwner);
+                try {
+                    let response = await loginUser({ email, password });
+                    login(response.user, response.tokens);
+                    onLogin();
+                } catch (err) {
+                    console.error('Login error:', err);
+                    let msg = t.auth.errors?.loginFailed || 'Login failed';
+                    if (err.message) {
+                        try {
+                            const errorObj = JSON.parse(err.message);
+                            if (errorObj.error) msg = errorObj.error;
+                            else if (typeof errorObj === 'object') msg = Object.values(errorObj).flat().join(' ');
+                            else msg = err.message;
+                        } catch (e) {
+                            msg = err.message;
+                        }
+                    }
+                    setErrorMessage(msg);
                 }
             }
         } else {
@@ -122,10 +111,19 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                     }
                 } else {
                     // VET SIGNUP
-                    if (fullName && email && licenseNumber && specialization && password && verificationDoc) {
-                        // Mock Vet Signup API call
-                        // await vetSignup({ ... });
-                        setSuccessMessage(t.auth.success.vetCreated || "Vet account created successfully! Please login.");
+                    const specString = selectedSpecialties.join(', ');
+                    if (fullName && email && licenseNumber && specString && password && verificationDoc) {
+                        const formData = new FormData();
+                        formData.append('full_name', fullName);
+                        formData.append('email', email);
+                        formData.append('license_number', licenseNumber);
+                        formData.append('specialization', specString);
+                        formData.append('password', password);
+                        formData.append('phone', phoneNumber || '');
+                        formData.append('verification_doc', verificationDoc);
+                        
+                        await vetSignup(formData);
+                        setSuccessMessage(t.auth.success?.vetCreated || "Vet account created successfully! Please check your email to verify.");
                         setActiveTab('login');
                     } else {
                         setErrorMessage(t.auth.errors.fillAll);
@@ -345,19 +343,66 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-1.5">{t.auth.specialization}</label>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1.5">Specialization (Select multiple)</label>
                                     <div className="relative">
-                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                            <Stethoscope className="h-5 w-5 text-gray-400" />
-                                        </div>
-                                        <input
-                                            type="text"
-                                            required
-                                            value={specialization}
-                                            onChange={(e) => setSpecialization(e.target.value)}
-                                            className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors"
-                                            placeholder={t.auth.placeholders.spec}
-                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowSpecialtyDropdown(!showSpecialtyDropdown)}
+                                            className="w-full flex items-center justify-between pl-3 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all text-left"
+                                        >
+                                            <div className="flex flex-wrap gap-1 items-center overflow-hidden">
+                                                <Stethoscope className="h-5 w-5 text-gray-400 mr-2 flex-shrink-0" />
+                                                {selectedSpecialties.length === 0 ? (
+                                                    <span className="text-gray-400">{t.auth.placeholders.spec}</span>
+                                                ) : (
+                                                    selectedSpecialties.map(spec => (
+                                                        <span key={spec} className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+                                                            {spec}
+                                                            <X 
+                                                                size={10} 
+                                                                className="cursor-pointer hover:text-orange-900" 
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setSelectedSpecialties(selectedSpecialties.filter(s => s !== spec));
+                                                                }}
+                                                            />
+                                                        </span>
+                                                    ))
+                                                )}
+                                            </div>
+                                            <ChevronDown size={20} className={`text-gray-400 transition-transform ${showSpecialtyDropdown ? 'rotate-180' : ''}`} />
+                                        </button>
+
+                                        {showSpecialtyDropdown && (
+                                            <div className="absolute z-10 w-full mt-2 bg-white border border-gray-100 rounded-2xl shadow-2xl max-h-60 overflow-y-auto animate-in fade-in slide-in-from-top-2 duration-200 no-scrollbar">
+                                                <div className="p-2 space-y-1">
+                                                    {VET_SPECIALTIES.map((spec) => {
+                                                        const isSelected = selectedSpecialties.includes(spec);
+                                                        return (
+                                                            <button
+                                                                key={spec}
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    if (isSelected) {
+                                                                        setSelectedSpecialties(selectedSpecialties.filter(s => s !== spec));
+                                                                    } else {
+                                                                        setSelectedSpecialties([...selectedSpecialties, spec]);
+                                                                    }
+                                                                }}
+                                                                className={`w-full text-left px-4 py-2.5 rounded-xl text-sm font-medium transition-all flex items-center justify-between ${
+                                                                    isSelected 
+                                                                        ? 'bg-orange-50 text-orange-600' 
+                                                                        : 'text-gray-600 hover:bg-gray-50'
+                                                                }`}
+                                                            >
+                                                                {spec}
+                                                                {isSelected && <Check size={16} />}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
 

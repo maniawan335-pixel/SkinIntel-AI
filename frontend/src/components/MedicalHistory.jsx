@@ -1,16 +1,19 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Search, Filter, Video, MapPin, Eye, FileText, Download, AlertCircle, Trash2, X, FileDown } from 'lucide-react';
+import { ArrowLeft, Search, Filter, Video, MapPin, Eye, FileText, Download, AlertCircle, Trash2, X, FileDown, Star } from 'lucide-react';
 import { translations } from '../utils/translations';
 import DiagnosisReportModal from './DiagnosisReportModal';
 import { generateDiagnosisPDF } from '../utils/generatePdf';
 import { diseaseData } from '../utils/diseaseData';
 import { deleteDiagnosis } from '../utils/api';
+import ReviewModal from './ReviewModal';
 import jsPDF from 'jspdf';
 
-const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] }) => {
+const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [], appointments: propsApts = [] }) => {
     const t = translations[language];
     const text = t.medicalHistory || {};
     const [activeTab, setActiveTab] = useState('consultation');
+    const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
+    const [reviewTarget, setReviewTarget] = useState(null);
 
     const tabs = [
         { id: 'ai', label: text.tabs?.ai || 'AI Diagnosis History' },
@@ -18,32 +21,21 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
         { id: 'prescription', label: text.tabs?.prescription || 'Prescription' }
     ];
 
-    const consultations = [
-        {
-            id: 1,
-            type: 'Video Consultation',
-            date: '2/1/2024 at 10:00:00 AM',
-            petId: 1,
-            petName: 'Buddy',
-            vetName: 'Dr. Sarah Johnson',
-            status: 'completed',
-            price: '$75',
-            notes: 'Regular checkup. Pet is healthy. Recommended annual vaccination.',
-            prescription: 'Multivitamin supplements - 1 tablet daily for 30 days'
-        },
-        {
-            id: 2,
-            type: 'In-Person Visit',
-            date: '2/5/2024 at 02:30:00 PM',
-            petId: 2,
-            petName: 'Luna',
-            vetName: 'Dr. Michael Chen',
-            status: 'pending',
-            price: '$125',
-            notes: 'Pending consultation',
-            prescription: 'N/A'
-        }
-    ];
+    const consultations = (propsApts || []).filter(a => a.status === 'completed').map(apt => ({
+        id: apt.id,
+        type: apt.type || 'Video Consultation',
+        date: apt.date,
+        petName: apt.pet_name || apt.petName,
+        vetName: apt.vet_name || apt.vetName,
+        vetEmail: apt.vet_email || apt.vetEmail,
+        status: apt.status,
+        price: apt.price || (apt.total_amount ? `PKR ${apt.total_amount}` : 'PKR 0'),
+        notes: apt.prescription_diagnosis || apt.condition || 'No initial condition/diagnosis provided.',
+        prescription: apt.prescription_medications && apt.prescription_medications.length > 0 
+            ? apt.prescription_medications.map(m => `${m.name} (${m.dosage})`).join(', ') 
+            : 'No Prescription Given'
+    })).reverse();
+
 
     const [localDiagnoses, setLocalDiagnoses] = useState(
         (propsNodes || []).map((d, index) => ({
@@ -59,63 +51,39 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
         }))
     );
 
-    // FR-21: Delete state
     const [deletingDiagnosisId, setDeletingDiagnosisId] = useState(null);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    // Use local state for rendering (so deletions reflect immediately)
     const diagnoses = localDiagnoses;
 
-    const prescriptions = [
-        {
-            id: 1,
-            medication: 'Antifungal Cream (Clotrimazole)',
-            date: '2/1/2024',
-            prescribedBy: 'Dr. Sarah Johnson',
-            petName: 'Buddy',
-            dosage: 'Apply twice daily',
-            duration: '7-10 days',
-            instructions: 'Apply thin layer to affected area. Keep area clean and dry. Avoid licking.',
-            refills: '2 refills available',
-            status: 'active'
-        },
-        {
-            id: 2,
-            medication: 'Multivitamin Supplements',
-            date: '2/1/2024',
-            prescribedBy: 'Dr. Sarah Johnson',
-            petName: 'Buddy',
-            dosage: '1 tablet daily',
-            duration: '30 days',
-            instructions: 'Give with food. Ensure adequate water intake.',
-            refills: '3 refills available',
-            status: 'active'
-        },
-        {
-            id: 3,
-            medication: 'Antibiotic (Amoxicillin)',
-            date: '1/20/2024',
-            prescribedBy: 'Dr. Michael Chen',
-            petName: 'Luna',
-            dosage: '250mg twice daily',
-            duration: '14 days',
-            instructions: 'Complete full course even if symptoms improve. Give with food.',
-            refills: 'No refills',
-            status: 'completed'
-        }
-    ];
+    const prescriptions = (propsApts || []).filter(a => a.prescription_date).map(apt => ({
+        id: apt.id,
+        medication: apt.prescription_medications && apt.prescription_medications.length > 0 
+            ? apt.prescription_medications.map(m=>m.name).join(', ') 
+            : 'Consultation Prescription',
+        date: apt.prescription_date,
+        prescribedBy: apt.vet_name || apt.vetName,
+        petName: apt.pet_name || apt.petName,
+        dosage: apt.prescription_medications && apt.prescription_medications.length > 0 
+            ? apt.prescription_medications[0].dosage 
+            : 'N/A',
+        duration: apt.prescription_medications && apt.prescription_medications.length > 0 
+            ? apt.prescription_medications[0].duration 
+            : 'N/A',
+        instructions: apt.prescription_notes || 'No specific instructions.',
+        refills: '0 Refills Available',
+        status: apt.status === 'completed' ? 'active' : 'completed'
+    })).reverse();
 
     const [selectedDiagnosis, setSelectedDiagnosis] = useState(null);
     const [isReportModalOpen, setIsReportModalOpen] = useState(false);
 
-    // FR-21: Handle Delete Diagnosis
     const handleDeleteDiagnosis = async () => {
         if (!deletingDiagnosisId) return;
         setIsDeleting(true);
         try {
             await deleteDiagnosis(deletingDiagnosisId);
         } catch (err) {
-            // If backend fails, still remove locally (graceful degradation)
             console.warn('Backend delete failed, removing locally:', err);
         } finally {
             setLocalDiagnoses(prev => prev.filter(d => d.id !== deletingDiagnosisId));
@@ -166,7 +134,7 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                 </div>
             </body>
             </html>
-        ` : ''; // Fallback, though diagnosis is handled above
+        ` : '';
 
         if (content) {
             detailWindow.document.write(content);
@@ -175,29 +143,19 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
     };
 
     const handleViewAIDiagnosis = (diagnosis) => {
-        // Enforce lowercase for key matching
         let diseaseKey = diagnosis.condition?.toLowerCase();
-
-        // Legacy Support: Map "mange" to "sarcoptic mange" so we show a full report
-        // (New diagnoses are already saved as "sarcoptic mange" by backend)
         if (diseaseKey === 'mange') {
             diseaseKey = 'sarcoptic mange';
         }
-
         const fullData = diseaseData[diseaseKey] || {};
-
         const enrichedDiagnosis = {
             ...diagnosis,
             ...fullData,
-            // Override display condition if we remapped it, or keep original? 
-            // Better to show the detailed name in the report.
             condition: diseaseKey === 'sarcoptic mange' ? 'Sarcoptic Mange' : diagnosis.condition,
-
             symptoms: fullData.symptoms || diagnosis.symptoms,
             treatment: fullData.treatment || diagnosis.treatment,
             precautions: fullData.precautions
         };
-
         setSelectedDiagnosis(enrichedDiagnosis);
         setIsReportModalOpen(true);
     };
@@ -260,14 +218,10 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
 
     const handleDownloadReport = (diagnosis) => {
         let diseaseKey = diagnosis.condition?.toLowerCase();
-
-        // Legacy Support
         if (diseaseKey === 'mange') {
             diseaseKey = 'sarcoptic mange';
         }
-
         const fullData = diseaseData[diseaseKey] || {};
-
         const enrichedDiagnosis = {
             ...diagnosis,
             ...fullData,
@@ -276,57 +230,44 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
             treatment: fullData.treatment || diagnosis.treatment,
             precautions: fullData.precautions
         };
-
         const petInfo = { name: diagnosis.petName };
         generateDiagnosisPDF(enrichedDiagnosis, petInfo);
     };
 
-    // FR-23: Download All Diagnosis History as PDF
     const handleDownloadAllHistory = () => {
         if (diagnoses.length === 0) return;
         const doc = new jsPDF();
         let y = 20;
-
-        // Title
         doc.setFontSize(20);
         doc.setTextColor(234, 88, 12);
         doc.text('AI Diagnosis History Report', 105, y, null, null, 'center');
         y += 8;
-
         doc.setFontSize(10);
         doc.setTextColor(120);
         doc.text(`Generated by Skin Intel AI  •  ${new Date().toLocaleDateString()}`, 105, y, null, null, 'center');
         y += 4;
-
         doc.setDrawColor(234, 88, 12);
         doc.setLineWidth(0.5);
         doc.line(20, y, 190, y);
         y += 10;
-
         diagnoses.forEach((diagnosis, idx) => {
             if (y > 250) { doc.addPage(); y = 20; }
-
-            // Entry header
             doc.setFontSize(13);
             doc.setTextColor(30);
             doc.setFont('helvetica', 'bold');
             doc.text(`${idx + 1}. ${diagnosis.condition}`, 20, y);
             y += 7;
-
             doc.setFontSize(10);
             doc.setFont('helvetica', 'normal');
             doc.setTextColor(80);
             doc.text(`Pet: ${diagnosis.petName}   |   Date: ${diagnosis.date}   |   Confidence: ${diagnosis.confidence} (${diagnosis.confidenceLevel})`, 22, y);
             y += 6;
-
             if (diagnosis.symptoms && diagnosis.symptoms !== 'No symptoms recorded') {
                 const symLines = doc.splitTextToSize(`Symptoms: ${diagnosis.symptoms}`, 168);
                 doc.setTextColor(100);
                 doc.text(symLines, 22, y);
                 y += symLines.length * 5 + 2;
             }
-
-            // Enriched treatment from diseaseData
             const diseaseKey = diagnosis.condition?.toLowerCase();
             const fullData = diseaseData[diseaseKey] || {};
             if (fullData.treatment?.topical) {
@@ -342,8 +283,6 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                     y += lines.length * 5;
                 });
             }
-
-            // Separator
             y += 3;
             doc.setDrawColor(220);
             doc.setLineWidth(0.3);
@@ -352,12 +291,9 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                 y += 8;
             }
         });
-
-        // Disclaimer
         doc.setFontSize(8);
         doc.setTextColor(160);
         doc.text('This report is AI-generated. Please consult a licensed veterinarian for medical advice.', 105, 285, null, null, 'center');
-
         doc.save(`Diagnosis_History_${new Date().toISOString().split('T')[0]}.pdf`);
     };
 
@@ -374,7 +310,6 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                 </div>
 
                 <div className="flex gap-3">
-                    {/* FR-23: Download All History Button (visible on AI tab) */}
                     {activeTab === 'ai' && diagnoses.length > 0 && (
                         <button
                             onClick={handleDownloadAllHistory}
@@ -392,10 +327,6 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                             className="pl-10 pr-4 py-2 bg-gray-100 border-none rounded-lg text-sm focus:ring-1 focus:ring-orange-500 w-64"
                         />
                     </div>
-                    <button className="flex items-center gap-2 px-4 py-2 bg-gray-100 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-200">
-                        <Filter size={16} />
-                        {text.filterAll || "All Time"}
-                    </button>
                 </div>
             </div>
 
@@ -418,6 +349,16 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
 
                 {/* Content */}
                 <div className="max-w-5xl mx-auto space-y-6">
+                    {activeTab === 'consultation' && consultations.length === 0 && (
+                        <div className="bg-white p-10 rounded-2xl shadow-sm border border-gray-100 text-center">
+                            <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                <AlertCircle className="w-8 h-8 text-orange-500" />
+                            </div>
+                            <p className="text-gray-500 font-medium mb-1">No Consultation History Yet</p>
+                            <p className="text-sm text-gray-400">Completed consultations with veterinarians will appear here.</p>
+                        </div>
+                    )}
+
                     {activeTab === 'consultation' && consultations.map(apt => (
                         <div key={apt.id} className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
                             <div className="flex justify-between items-start mb-6">
@@ -432,15 +373,9 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                                     </div>
                                 </div>
                                 <div className="text-right">
-                                    {apt.status === 'completed' ? (
-                                        <div className="bg-green-500 text-white px-6 py-2 rounded-lg font-bold uppercase text-sm mb-2 text-center">
-                                            {text.completed}
-                                        </div>
-                                    ) : (
-                                        <div className="bg-gray-500 text-white px-6 py-2 rounded-lg font-bold uppercase text-sm mb-2 text-center">
-                                            {text.pending}
-                                        </div>
-                                    )}
+                                    <div className="bg-green-500 text-white px-6 py-2 rounded-lg font-bold uppercase text-sm mb-2 text-center">
+                                        {text.completed || 'Completed'}
+                                    </div>
                                     <div className="text-2xl font-bold text-gray-900">{apt.price}</div>
                                 </div>
                             </div>
@@ -448,19 +383,28 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                             <div className="flex gap-4">
                                 <button
                                     onClick={() => handleViewDetails(apt, 'consultation')}
-                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-200 hover:bg-gray-300 rounded-lg font-bold text-gray-700 transition-colors"
+                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-700 transition-colors"
                                 >
                                     <Eye size={18} />
                                     {text.viewDetails}
                                 </button>
                                 <button
                                     onClick={() => handleViewDetails(apt, 'consultation')}
-                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-200 hover:bg-gray-300 rounded-lg font-bold text-gray-700 transition-colors"
+                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-700 transition-colors"
                                 >
                                     <FileText size={18} />
-                                    {text.viewPrescription}
+                                    Prescription
                                 </button>
-
+                                <button
+                                    onClick={() => {
+                                        setReviewTarget(apt);
+                                        setIsReviewModalOpen(true);
+                                    }}
+                                    className="flex items-center gap-2 px-6 py-2.5 bg-orange-500 hover:bg-orange-600 text-white rounded-lg font-bold transition-all shadow-md hover:shadow-lg"
+                                >
+                                    <Star size={18} className="fill-white" />
+                                    Leave a Review
+                                </button>
                             </div>
                         </div>
                     ))}
@@ -499,19 +443,18 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                             <div className="flex gap-4 mt-6">
                                 <button
                                     onClick={() => handleViewDetails(diagnosis, 'diagnosis')}
-                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-200 hover:bg-gray-300 rounded-lg font-bold text-gray-700 transition-colors"
+                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-700 transition-colors"
                                 >
                                     <Eye size={18} />
                                     {text.viewDetails}
                                 </button>
                                 <button
                                     onClick={() => handleDownloadReport(diagnosis)}
-                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-200 hover:bg-gray-300 rounded-lg font-bold text-gray-700 transition-colors"
+                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-700 transition-colors"
                                 >
                                     <Download size={18} />
                                     {text.download}
                                 </button>
-                                {/* FR-21: Delete Record Button */}
                                 <button
                                     onClick={() => setDeletingDiagnosisId(diagnosis.id)}
                                     className="flex items-center gap-2 px-6 py-2.5 bg-red-50 hover:bg-red-100 rounded-lg font-bold text-red-600 transition-colors border border-red-100 hover:border-red-200 ml-auto"
@@ -556,19 +499,18 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                             <div className="flex gap-4">
                                 <button
                                     onClick={() => handleViewPrescription(prescription)}
-                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-200 hover:bg-gray-300 rounded-lg font-bold text-gray-700 transition-colors"
+                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-700 transition-colors"
                                 >
                                     <Eye size={18} />
                                     {text.viewDetails}
                                 </button>
                                 <button
                                     onClick={() => handleViewPrescription(prescription)}
-                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-200 hover:bg-gray-300 rounded-lg font-bold text-gray-700 transition-colors"
+                                    className="flex items-center gap-2 px-6 py-2.5 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-700 transition-colors"
                                 >
                                     <Download size={18} />
                                     {text.download}
                                 </button>
-
                             </div>
                         </div>
                     ))}
@@ -582,7 +524,22 @@ const MedicalHistory = ({ onBack, language = 'en', diagnoses: propsNodes = [] })
                 onDownload={() => handleDownloadReport(selectedDiagnosis)}
             />
 
-            {/* FR-21: Delete Confirmation Modal */}
+            {reviewTarget && (
+                <ReviewModal
+                    isOpen={isReviewModalOpen}
+                    onClose={() => {
+                        setIsReviewModalOpen(false);
+                        setReviewTarget(null);
+                    }}
+                    vetEmail={reviewTarget.vetEmail}
+                    vetName={reviewTarget.vetName}
+                    appointmentId={reviewTarget.id}
+                    onReviewSubmitted={() => {
+                        alert("Thank you for your feedback!");
+                    }}
+                />
+            )}
+
             {deletingDiagnosisId !== null && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
                     <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">

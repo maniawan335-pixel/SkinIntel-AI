@@ -1,16 +1,27 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Star, MapPin, Calendar, Navigation } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { ArrowLeft, Star, MapPin, Calendar, Search, Filter, Sparkles, User, Award, ShieldCheck, ExternalLink } from 'lucide-react';
 import { translations } from '../utils/translations';
+import { getVeterinarians } from '../utils/api';
 import BookingModal from './BookingModal';
+import { VET_SPECIALTIES } from '../utils/constants';
+import VetPublicProfile from './VetPublicProfile';
+import StarRating from './StarRating';
 
-const Veterinarians = ({ onBack, language = 'en', onBookAppointment }) => {
+const Veterinarians = ({ onBack, language = 'en', onBookAppointment, hideMap = true, myPets = [] }) => {
     const t = translations[language];
+    const [view, setView] = useState('list'); // 'list' or 'profile'
     const [selectedVet, setSelectedVet] = useState(null);
     const [isBookingOpen, setIsBookingOpen] = useState(false);
+    const [activeCategory, setActiveCategory] = useState('All');
 
     const handleBookClick = (vet) => {
         setSelectedVet(vet);
         setIsBookingOpen(true);
+    };
+
+    const handleViewProfile = (vet) => {
+        setSelectedVet(vet);
+        setView('profile');
     };
 
     const handleBookingConfirm = (bookingData) => {
@@ -18,203 +29,229 @@ const Veterinarians = ({ onBack, language = 'en', onBookAppointment }) => {
         setIsBookingOpen(false);
     };
 
-    // Fallback translations
-    const vetsText = {
-        title: t.veterinarians?.title || "Nearby Veterinarians",
-        backToDashboard: t.veterinarians?.backToDashboard || "Back to Dashboard",
-        mapTitle: t.veterinarians?.mapTitle || "Veterinarians Near You",
-        listTitle: t.veterinarians?.listTitle || "Find Veterinarians Near You",
-        available: t.veterinarians?.available || "Available",
-        experience: t.veterinarians?.experience || "years experience",
-        reviews: t.veterinarians?.reviews || "reviews",
-        book: t.veterinarians?.book || "Book Consultation",
-        directions: t.veterinarians?.directions || "Get Directions",
-        unavailable: t.veterinarians?.unavailable || "Unavailable",
-        interactiveMap: t.veterinarians?.interactiveMap || "Interactive Map",
-        showingVets: t.veterinarians?.showingVets || "Showing veterinarians in your area"
-    };
+    const [vets, setVets] = useState([]);
+    const [loading, setLoading] = useState(true);
 
-    const vets = [
-        {
-            id: 1,
-            name: "Dr. Sarah Johnson",
-            specialty: "Dermatology",
-            rating: 4.9,
-            experience: 8,
-            reviewCount: 2,
-            address: "123 Pet Care Ave, New York, NY",
-            quote: "Excellent diagnosis and treatment for my dog's skin condition.",
-            quoteAuthor: "John Doe",
-            image: "https://images.unsplash.com/photo-1559839734-2b71ea197ec2?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80",
-            status: "Available"
-        },
-        {
-            id: 2,
-            name: "Dr. Michael Chen",
-            specialty: "General Practice",
-            rating: 4.7,
-            experience: 12,
-            reviewCount: 1,
-            address: "456 Animal Hospital St, New York, NY",
-            quote: "Great with nervous pets and very thorough.",
-            quoteAuthor: "Lisa Brown",
-            image: "https://images.unsplash.com/photo-1622253692010-333f2da6031d?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80",
-            status: "Available"
-        },
-        {
-            id: 3,
-            name: "Dr. Emily Rodriguez",
-            specialty: "Internal Medicine",
-            rating: 4.8,
-            experience: 6,
-            reviewCount: 0,
-            address: "789 Veterinary Blvd, Queens, NY",
-            quote: null,
-            quoteAuthor: null,
-            image: "https://images.unsplash.com/photo-1594824476969-51c44d7eccca?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80",
-            status: "Unavailable"
-        }
-    ];
+    useEffect(() => {
+        const fetchVets = async () => {
+            try {
+                const data = await getVeterinarians();
+                const formattedVets = data.map(vet => ({
+                    id: vet.id,
+                    email: vet.email,
+                    name: vet.full_name.startsWith('Dr.') ? vet.full_name : `Dr. ${vet.full_name}`,
+                    specialties: vet.specialization ? vet.specialization.split(',').map(s => s.trim()) : ["General Practice"],
+                    rating: vet.rating || 5.0,
+                    experience: vet.experience || "5",
+                    reviewCount: vet.review_count || 0,
+                    address: vet.clinic_address || "Virtual Clinic",
+                    headline: vet.headline || "Dedicated to providing compassionate care for your pets.",
+                    bio: vet.bio || "",
+                    image: vet.profile_photo || `https://ui-avatars.com/api/?name=${encodeURIComponent(vet.full_name)}&background=FED7AA&color=C2410C&size=150`,
+                    is_available: vet.is_available,
+                    fee: vet.consultation_fee || "1000",
+                    clinicName: vet.clinic_name || "Pet Clinic"
+                }));
+                setVets(formattedVets);
+            } catch (err) {
+                console.error("Failed to load vets", err);
+            } finally {
+                setLoading(false);
+            }
+        };
+        fetchVets();
+    }, []);
+
+    const categories = ['All', ...VET_SPECIALTIES];
+    const availableVets = vets.filter(vet => vet.is_available === true);
+    const filteredVets = activeCategory === 'All' 
+        ? availableVets 
+        : availableVets.filter(vet => (vet.specialties || []).some(s => s.toLowerCase().includes(activeCategory.toLowerCase())));
+
+    if (view === 'profile' && selectedVet) {
+        return (
+            <VetPublicProfile 
+                email={selectedVet.email} 
+                onBack={() => setView('list')} 
+                onBook={(v) => {
+                    setSelectedVet(v);
+                    setIsBookingOpen(true);
+                }}
+                language={language}
+            />
+        );
+    }
 
     return (
         <div className={`min-h-screen bg-[#FFF7ED] ${language === 'ur' ? 'font-noto-nastaliq text-right' : ''}`}>
-            {/* Header */}
-            <div className="bg-white border-b border-gray-100 sticky top-0 z-10">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center gap-6">
+            {/* Navigation Header */}
+            <div className="bg-white/80 backdrop-blur-md border-b border-gray-100 sticky top-0 z-50">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
                     <button
                         onClick={onBack}
-                        className="flex items-center gap-2 px-4 py-2 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors text-gray-700 text-sm font-medium border border-gray-200"
+                        className="flex items-center gap-2 px-4 py-2 bg-gray-50 hover:bg-orange-50 hover:text-orange-600 rounded-lg transition-all duration-200 text-gray-700 text-sm font-bold border border-gray-100 hover:border-orange-100"
                     >
                         <ArrowLeft size={16} />
-                        {vetsText.backToDashboard}
+                        Back to Dashboard
                     </button>
-                    <h1 className="text-xl font-bold text-gray-900">{vetsText.title}</h1>
+                    <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 bg-orange-500 rounded-full flex items-center justify-center text-white shadow-sm">
+                            <Sparkles size={16} />
+                        </div>
+                        <span className="font-bold text-lg text-gray-900">Skin Intel <span className="text-orange-500">Vets</span></span>
+                    </div>
                 </div>
             </div>
 
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                    {/* Map Section */}
-                    <div className="lg:col-span-1">
-                        <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 h-[600px] flex flex-col">
-                            <h2 className="text-gray-700 font-medium mb-4 flex items-center gap-2">
-                                <MapPin size={20} className="text-orange-500" />
-                                {vetsText.mapTitle}
-                            </h2>
-                            {/* Mock Map */}
-                            <div className="flex-1 bg-gray-100 rounded-xl relative overflow-hidden group cursor-pointer border border-gray-200">
-                                <img
-                                    src="https://images.unsplash.com/photo-1524661135-423995f22d0b?ixlib=rb-4.0.3&auto=format&fit=crop&w=1000&q=80"
-                                    className="w-full h-full object-cover opacity-50 group-hover:opacity-60 transition-opacity"
-                                    alt="Map"
-                                />
-                                <div className="absolute inset-0">
-                                    {/* Pin 1 */}
-                                    <div className="absolute top-1/2 left-1/4 transform -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
-                                        <div className="w-8 h-8 rounded-full bg-orange-500 border-2 border-white flex items-center justify-center text-white font-bold shadow-lg">1</div>
-                                    </div>
+            {/* Hero Section */}
+            <div className="relative bg-orange-600 h-[260px] overflow-hidden">
+                <img 
+                    src="https://images.unsplash.com/photo-1628009368231-7bb7cfcb0def?ixlib=rb-4.0.3&auto=format&fit=crop&w=1600&q=80" 
+                    className="w-full h-full object-cover opacity-60 mix-blend-overlay"
+                    alt="Hero"
+                />
+                <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-[#FFF7ED]"></div>
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
+                    <h2 className="text-3xl md:text-5xl font-black text-white mb-4 drop-shadow-lg">
+                        Consult Verified Experts
+                    </h2>
+                    <p className="text-orange-50 text-lg md:text-xl max-w-2xl font-medium drop-shadow-md">
+                        The highest quality healthcare for your furry companions, just a click away.
+                    </p>
+                </div>
+            </div>
 
-                                    {/* Pin 3 (Center, Large) */}
-                                    <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-full flex flex-col items-center z-10">
-                                        <MapPin size={48} className="text-orange-500 fill-white drop-shadow-xl" />
-                                        <div className="absolute top-3 text-white font-bold text-lg">3</div>
-                                    </div>
-
-                                    {/* Pin 2 */}
-                                    <div className="absolute top-1/2 right-1/4 transform -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
-                                        <div className="w-8 h-8 rounded-full bg-orange-500 border-2 border-white flex items-center justify-center text-white font-bold shadow-lg">2</div>
-                                    </div>
-
-                                    <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 flex flex-col items-center w-full">
-                                        <p className="font-bold text-gray-700 bg-white/90 px-4 py-2 rounded-xl backdrop-blur-sm shadow-sm text-sm border border-gray-100 mb-1">
-                                            {vetsText.interactiveMap}
-                                        </p>
-                                        <p className="text-xs text-gray-500 bg-white/50 px-2 py-0.5 rounded-md">{vetsText.showingVets}</p>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Vets List */}
-                    <div className="lg:col-span-1 space-y-6">
-                        <h2 className="text-xl font-bold text-gray-900">{vetsText.listTitle}</h2>
-
-                        {vets.map((vet) => (
-                            <div key={vet.id} className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm hover:shadow-md transition-all">
-                                <div className="flex gap-4">
-                                    <img
-                                        src={vet.image}
-                                        alt={vet.name}
-                                        className="w-16 h-16 rounded-full object-cover"
-                                    />
-                                    <div className="flex-1">
-                                        <div className="flex justify-between items-start">
-                                            <div>
-                                                <h3 className="font-bold text-lg text-gray-900">{vet.name}</h3>
-                                                <p className="text-gray-500 text-sm">{vet.specialty}</p>
-                                            </div>
-                                            <span className={`text-xs font-bold px-2 py-1 rounded ${vet.status === 'Available' ? 'bg-orange-500 text-white' : 'bg-gray-200 text-gray-600'
-                                                }`}>
-                                                {vet.status === 'Available' ? vetsText.available : vetsText.unavailable}
-                                            </span>
-                                        </div>
-
-                                        <div className="flex items-center gap-4 mt-2 text-sm text-gray-600">
-                                            <div className="flex items-center gap-1">
-                                                <Star className="w-4 h-4 text-yellow-400 fill-current" />
-                                                <span className="font-bold text-gray-900">{vet.rating}</span>
-                                            </div>
-                                            <span>{vet.experience} {vetsText.experience}</span>
-                                            <span>{vet.reviewCount} {vetsText.reviews}</span>
-                                        </div>
-
-                                        <div className="flex items-center gap-2 mt-2 text-sm text-gray-500">
-                                            <MapPin size={14} />
-                                            {vet.address}
-                                        </div>
-
-                                        {vet.quote && (
-                                            <div className="mt-4 bg-gray-50 p-3 rounded-xl border border-gray-100 italic text-sm text-gray-600">
-                                                "{vet.quote}"
-                                                <div className="not-italic text-xs text-gray-400 mt-1">- {vet.quoteAuthor}</div>
-                                            </div>
-                                        )}
-
-                                        <div className="mt-6 flex gap-3">
-                                            <button
-                                                onClick={() => handleBookClick(vet)}
-                                                disabled={vet.status !== 'Available'}
-                                                className={`flex-1 font-bold py-3 rounded-xl transition-colors flex items-center justify-center gap-2 ${vet.status === 'Available'
-                                                    ? 'bg-orange-500 text-white hover:bg-orange-600'
-                                                    : 'bg-orange-200 text-white cursor-not-allowed'
-                                                    }`}
-                                            >
-                                                <Calendar size={18} />
-                                                {vetsText.book}
-                                            </button>
-                                            <button
-                                                onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(vet.address)}`, '_blank')}
-                                                className="px-4 border border-gray-200 text-gray-700 font-bold py-3 rounded-xl hover:bg-gray-50 hover:border-orange-300 hover:text-orange-600 transition-colors flex items-center gap-2"
-                                            >
-                                                <Navigation size={18} />
-                                                {vetsText.directions}
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
+            {/* Category Navigation */}
+            <div className="sticky top-16 z-20 bg-white/80 backdrop-blur-md border-b border-orange-100 pb-1 pt-4">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    <div className="flex overflow-x-auto pb-4 gap-4 no-scrollbar">
+                        {categories.map((category) => (
+                            <button
+                                key={category}
+                                onClick={() => setActiveCategory(category)}
+                                className={`whitespace-nowrap px-6 py-2.5 rounded-full font-bold text-sm transition-all duration-300 ${
+                                    activeCategory === category
+                                        ? 'bg-orange-500 text-white shadow-lg shadow-orange-500/30 scale-105'
+                                        : 'bg-white text-gray-600 hover:bg-orange-50 hover:text-orange-500 border border-gray-100'
+                                }`}
+                            >
+                                {category}
+                            </button>
                         ))}
                     </div>
                 </div>
             </div>
-            {/* Booking Modal */}
+
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+                <div className="space-y-6">
+                    <div className="flex items-center justify-between">
+                        <h2 className="text-xl font-bold text-gray-900">
+                            {activeCategory === 'All' ? 'Recommended Veterinarians' : `${activeCategory} Specialists`}
+                        </h2>
+                        <span className="text-sm text-gray-500 font-medium bg-gray-100 px-3 py-1 rounded-full">
+                            {filteredVets.length} found
+                        </span>
+                    </div>
+
+                    {loading ? (
+                        <div className="py-20 flex justify-center">
+                            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-500"></div>
+                        </div>
+                    ) : filteredVets.length === 0 ? (
+                        <div className="bg-white rounded-3xl p-16 border border-dashed border-gray-300 text-center flex flex-col items-center gap-4">
+                            <Search size={48} className="text-gray-300" />
+                            <p className="text-gray-900 font-bold text-xl">No specialists match your filter</p>
+                            <button onClick={() => setActiveCategory('All')} className="text-orange-500 font-bold hover:underline">View all experts</button>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                            {filteredVets.map((vet) => (
+                                <div key={vet.id} className="group bg-white rounded-3xl border border-gray-100 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col overflow-hidden">
+                                    <div className="p-6 flex-1">
+                                        <div className="flex justify-between items-start mb-4">
+                                            <div className="relative">
+                                                <div className="w-20 h-20 rounded-2xl overflow-hidden border-2 border-orange-100 shadow-sm bg-orange-50">
+                                                    <img src={vet.image} alt={vet.name} className="w-full h-full object-cover" />
+                                                </div>
+                                                <div className="absolute -bottom-1 -right-1 bg-white p-1 rounded-lg shadow-sm border border-orange-50">
+                                                    <ShieldCheck className="text-green-500" size={16} />
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-col items-end">
+                                                <div className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider mb-2 ${vet.is_available ? 'bg-green-100 text-green-600' : 'bg-red-100 text-red-600'}`}>
+                                                    {vet.is_available ? 'Available' : 'Unavailable'}
+                                                </div>
+                                                <div className="font-bold text-gray-900 text-lg">PKR {vet.fee}</div>
+                                            </div>
+                                        </div>
+
+                                        <h3 className="font-bold text-xl text-gray-900 mb-1 group-hover:text-orange-500 transition-colors">
+                                            {vet.name}
+                                        </h3>
+                                        
+                                        <div className="flex flex-wrap gap-1.5 mb-4">
+                                            {vet.specialties.slice(0, 2).map((s, idx) => (
+                                                <span key={idx} className="text-[10px] font-bold bg-orange-50 text-orange-600 px-2 py-0.5 rounded-full border border-orange-100">
+                                                    {s}
+                                                </span>
+                                            ))}
+                                            {vet.specialties.length > 2 && (
+                                                <span className="text-[10px] font-bold text-gray-400">+{vet.specialties.length - 2} more</span>
+                                            )}
+                                        </div>
+
+                                        <p className="text-sm text-gray-500 line-clamp-2 mb-4 italic font-medium leading-relaxed">
+                                            "{vet.headline}"
+                                        </p>
+
+                                        <div className="flex items-center gap-6 pt-4 border-t border-gray-50">
+                                            <div className="flex flex-col">
+                                                <span className="text-[10px] text-gray-400 uppercase font-bold tracking-wider">Rating</span>
+                                                <div className="flex items-center gap-1">
+                                                    <Star className="w-3.5 h-3.5 text-orange-400 fill-orange-400" />
+                                                    <span className="font-bold text-gray-900">{vet.rating.toFixed(1)}</span>
+                                                    <span className="text-[10px] text-gray-400">({vet.reviewCount})</span>
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-col">
+                                                <span className="text-[10px] text-gray-400 uppercase font-bold tracking-wider">Experience</span>
+                                                <div className="flex items-center gap-1">
+                                                    <Award className="w-3.5 h-3.5 text-gray-400" />
+                                                    <span className="font-bold text-gray-900">{vet.experience}+ Yrs</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="p-4 bg-gray-50/50 border-t border-gray-50 flex gap-3">
+                                        <button
+                                            onClick={() => handleViewProfile(vet)}
+                                            className="flex-1 bg-white hover:bg-gray-100 text-gray-700 font-bold py-3 rounded-2xl text-sm border border-gray-200 transition-all flex items-center justify-center gap-2"
+                                        >
+                                            View Profile
+                                        </button>
+                                        <button
+                                            onClick={() => handleBookClick(vet)}
+                                            className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-bold py-3 rounded-2xl text-sm shadow-md shadow-orange-100 transition-all flex items-center justify-center gap-2"
+                                        >
+                                            Book Now
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            </div>
+
             <BookingModal
                 isOpen={isBookingOpen}
                 onClose={() => setIsBookingOpen(false)}
                 vetName={selectedVet?.name}
+                vetEmail={selectedVet?.email}
                 onConfirm={handleBookingConfirm}
                 language={language}
+                myPets={myPets}
             />
         </div>
     );

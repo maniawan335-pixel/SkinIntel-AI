@@ -31,8 +31,10 @@ import jsPDF from 'jspdf';
 import DiagnosisReportModal from './DiagnosisReportModal';
 import { generateDiagnosisPDF } from '../utils/generatePdf';
 import { diseaseData } from '../utils/diseaseData';
+import NotificationBell from './NotificationBell';
+import { completeConsultation } from '../utils/api';
 
-const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLanguage, onNavigate, appointments = [], myPets = [], recentDiagnoses = [], onAddPet, onEditPet, onDeletePet, onJoinCall, onCancelAppointment, onAcceptAppointment, notifications = [], setNotifications }) => {
+const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLanguage, onNavigate, appointments = [], myPets = [], recentDiagnoses = [], onAddPet, onEditPet, onDeletePet, onJoinCall, onCancelAppointment, onAcceptAppointment, notifications = [], setNotifications, consultations = [], onPayConsultation, onJoinConsultation, onConsultationsUpdated, user }) => {
     const t = translations[language];
     const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
     const [isAddPetOpen, setIsAddPetOpen] = useState(false);
@@ -102,9 +104,11 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
             setIsAddPetOpen(true);
         } else if (actionId === 'upload') {
             if (onNavigate) onNavigate('diagnosis');
-        } else if (actionId === 'find_vets' || actionId === 'consultation') {
-            // Both "Find Vets" and "Book Consultation" go to veterinarians page
-            if (onNavigate) onNavigate('veterinarians');
+        } else if (actionId === 'find_vets') {
+            if (onNavigate) onNavigate('find-vet');
+        } else if (actionId === 'consultation') {
+            // "Book Consultation" goes to veterinarians page without map
+            if (onNavigate) onNavigate('book_consultation');
         } else if (actionId === 'history') {
             if (onNavigate) onNavigate('medical-history');
         } else if (actionId === 'profile') {
@@ -214,43 +218,12 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
                     </div>
 
                     <div className="flex items-center gap-4">
-                        {/* Notifications Bell */}
-                        <div className="relative">
-                            <button
-                                onClick={() => setShowNotifications(!showNotifications)}
-                                className="relative p-2 text-gray-400 hover:text-gray-600 transition-colors"
-                            >
-                                <Bell size={20} />
-                                {unreadNotifications > 0 && (
-                                    <span className="absolute top-0 right-0 w-5 h-5 bg-red-500 rounded-full text-white text-xs flex items-center justify-center font-bold animate-pulse">{unreadNotifications}</span>
-                                )}
-                            </button>
-
-                            {showNotifications && (
-                                <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden z-50">
-                                    <div className="p-3 border-b border-gray-100 flex justify-between items-center">
-                                        <h3 className="font-bold text-gray-900 text-sm">Notifications</h3>
-                                        <span className="text-xs text-orange-500 cursor-pointer" onClick={() => {
-                                            if (setNotifications) {
-                                                setNotifications(prev => prev.map(n => ({ ...n, read: true })));
-                                            }
-                                        }}>Mark all read</span>
-                                    </div>
-                                    <div className="max-h-64 overflow-y-auto">
-                                        {notifications.length === 0 ? (
-                                            <p className="text-center py-4 text-gray-500 text-sm">No notifications</p>
-                                        ) : (
-                                            notifications.map(n => (
-                                                <div key={n.id} className={`p-3 border-b border-gray-50 hover:bg-gray-50 transition-colors ${!n.read ? 'bg-orange-50/50' : ''}`}>
-                                                    <p className="text-sm text-gray-800">{n.text}</p>
-                                                    <p className="text-xs text-gray-400 mt-1">{n.time}</p>
-                                                </div>
-                                            ))
-                                        )}
-                                    </div>
-                                </div>
-                            )}
-                        </div>
+                    {/* Notification Bell (DB-backed, polls every 30s) */}
+                        <NotificationBell
+                            user={user}
+                            userRole="owner"
+                            onNavigate={onNavigate}
+                        />
 
                         {/* Language Selector */}
                         <div className="relative">
@@ -400,20 +373,25 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
                             </div>
                         </div>
 
-                        {/* My Appointments Section */}
+                        {/* My Appointments Section - only shown AFTER payment */}
                         <div>
                             <div className="mb-6">
-                                <h2 className="text-xl font-bold text-gray-900">My Appointments</h2>
-                                <p className="text-gray-500">Your upcoming consultations with veterinarians</p>
+                                <h2 className="text-xl font-bold text-gray-900">My Upcoming Sessions</h2>
+                                <p className="text-gray-500">Confirmed sessions ready to join — payment completed</p>
                             </div>
 
-                            {appointments.length === 0 ? (
+                            {(() => {
+                                // Only show consultations that are paid / in_session / confirmed (post-payment)
+                                const upcomingSessions = consultations.filter(
+                                    c => c.status === 'paid' || c.status === 'in_session' || c.status === 'confirmed'
+                                );
+                                return upcomingSessions.length === 0 ? (
                                 <div className="bg-white border border-gray-100 rounded-2xl p-8 text-center mb-8">
                                     <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
                                         <Calendar className="w-8 h-8 text-orange-500" />
                                     </div>
-                                    <p className="text-gray-500 font-medium mb-2">No Appointments Yet</p>
-                                    <p className="text-sm text-gray-400 mb-4">Book a consultation with a veterinarian to get started</p>
+                                    <p className="text-gray-500 font-medium mb-2">No Upcoming Sessions</p>
+                                    <p className="text-sm text-gray-400 mb-4">Book a consultation and complete payment to see your sessions here</p>
                                     <button
                                         onClick={() => onNavigate && onNavigate('veterinarians')}
                                         className="px-6 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 transition-all duration-200 shadow-md hover:shadow-lg"
@@ -423,81 +401,145 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-                                    {appointments.map((apt, index) => (
-                                        <div key={index} className={`bg-white border rounded-2xl p-5 hover:shadow-lg transition-all duration-300 ${apt.isEmergency ? 'border-red-200 bg-red-50/30' :
-                                            apt.status === 'confirmed' ? 'border-green-200' : 'border-gray-100'
-                                            }`}>
+                                    {upcomingSessions.map((c) => (
+                                        <div key={c.id} className="bg-white border border-green-200 rounded-2xl p-5 hover:shadow-lg transition-all duration-300">
                                             <div className="flex items-start justify-between mb-3">
                                                 <div className="flex items-center gap-3">
-                                                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${apt.isEmergency ? 'bg-red-100' :
-                                                        apt.status === 'confirmed' ? 'bg-green-100' : 'bg-orange-100'
-                                                        }`}>
-                                                        {apt.isEmergency ? (
-                                                            <AlertTriangle className="w-5 h-5 text-red-600" />
-                                                        ) : apt.status === 'confirmed' ? (
-                                                            <CheckCircle className="w-5 h-5 text-green-600" />
-                                                        ) : (
-                                                            <Clock className="w-5 h-5 text-orange-600" />
-                                                        )}
+                                                    <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
+                                                        <CheckCircle className="w-5 h-5 text-green-600" />
                                                     </div>
                                                     <div>
-                                                        <h3 className="font-bold text-gray-900">{apt.vetName}</h3>
-                                                        <p className="text-xs text-gray-500">{apt.type}</p>
+                                                        <h3 className="font-bold text-gray-900">Dr. {c.vet_name}</h3>
+                                                        <p className="text-xs text-gray-500">{c.pet_name} • {c.pet_type}</p>
                                                     </div>
                                                 </div>
-                                                <span className={`px-3 py-1 rounded-full text-xs font-bold ${apt.isEmergency ? 'bg-red-100 text-red-700' :
-                                                    apt.status === 'confirmed' ? 'bg-green-100 text-green-700' :
-                                                        'bg-orange-100 text-orange-700'
-                                                    }`}>
-                                                    {apt.isEmergency ? '🚨 Emergency' :
-                                                        apt.status === 'confirmed' ? '✅ Confirmed' : '⏳ Pending'}
+                                                <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-100 text-green-700">
+                                                    {c.status === 'in_session' ? '🎥 In Session' : '✅ Ready to Join'}
                                                 </span>
                                             </div>
 
-                                            <div className="space-y-1 mb-3 text-sm">
-                                                <p className="text-gray-600 flex items-center gap-2">
-                                                    <Calendar size={14} className="text-gray-400" />
-                                                    {apt.date}
+                                            {c.condition && (
+                                                <p className="text-sm text-gray-500 mb-3 bg-gray-50 rounded-lg px-3 py-2">
+                                                    <span className="font-medium">Condition:</span> {c.condition}
                                                 </p>
-                                                {apt.condition && apt.condition !== 'No condition specified' && (
-                                                    <p className="text-gray-500 text-xs">
-                                                        <span className="font-semibold">Condition:</span> {apt.condition}
-                                                    </p>
-                                                )}
-                                                <p className="text-gray-900 font-bold text-sm">{apt.price}</p>
+                                            )}
+
+                                            <div className="flex items-center justify-between mb-3">
+                                                <span className="font-bold text-gray-900">PKR {c.total_amount}</span>
+                                                <span className="text-xs text-gray-400">
+                                                    {new Date(c.created_at).toLocaleDateString()}
+                                                </span>
                                             </div>
 
-                                            <div className="flex gap-2">
-                                                {(apt.status === 'confirmed' || apt.isEmergency) ? (
-                                                    <button
-                                                        onClick={() => onJoinCall && onJoinCall(apt)}
-                                                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-orange-500 text-white rounded-xl text-sm font-bold hover:bg-orange-600 transition-all duration-200 shadow-lg shadow-orange-500/20 hover:shadow-xl hover:scale-[1.02]"
-                                                    >
-                                                        <Video size={16} />
-                                                        Join Consultation
-                                                    </button>
-                                                ) : (
-                                                    <div className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-gray-100 text-gray-500 rounded-xl text-sm font-medium">
-                                                        <Clock size={16} />
-                                                        Waiting for vet to accept...
-                                                    </div>
-                                                )}
-                                                {apt.status === 'pending' && !apt.isEmergency && (
-                                                    <button
-                                                        onClick={() => onCancelAppointment && onCancelAppointment(index)}
-                                                        className="px-4 py-2.5 bg-white border border-gray-200 text-gray-600 rounded-xl text-sm font-bold hover:bg-red-50 hover:border-red-200 hover:text-red-600 transition-all duration-200"
-                                                    >
-                                                        Cancel
-                                                    </button>
-                                                )}
-                                            </div>
+                                            <button
+                                                onClick={() => onJoinConsultation && onJoinConsultation(c)}
+                                                className="w-full flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 text-white font-bold py-2.5 rounded-xl text-sm transition-all shadow-lg shadow-orange-500/20 hover:scale-[1.02]"
+                                            >
+                                                <Video size={16} /> Join Session
+                                            </button>
                                         </div>
                                     ))}
                                 </div>
-                            )}
+                            );
+                            })()}
                         </div>
 
-                        {/* Middle Section: My Pets & Recent Diagnosis */}
+                        {/* ── My Consultation Requests ─────────────────────── */}
+                        {/* Only shown BEFORE payment: pending, accepted, rejected */}
+                        <div>
+                            <div className="mb-6">
+                                <h2 className="text-xl font-bold text-gray-900">My Consultation Requests</h2>
+                                <p className="text-gray-500">Requests awaiting vet response or your payment</p>
+                            </div>
+
+                            {(() => {
+                                const prePaymentConsultations = consultations.filter(
+                                    c => c.status === 'pending' || c.status === 'accepted' || c.status === 'rejected'
+                                );
+                                return prePaymentConsultations.length === 0 ? (
+                                    <div className="bg-white border border-gray-100 rounded-2xl p-8 text-center mb-8">
+                                        <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                            <Stethoscope className="w-8 h-8 text-orange-500" />
+                                        </div>
+                                        <p className="text-gray-500 font-medium mb-2">No Pending Requests</p>
+                                        <p className="text-sm text-gray-400 mb-4">Send a consultation request to a vet to get started</p>
+                                        <button
+                                            onClick={() => onNavigate && onNavigate('veterinarians')}
+                                            className="px-6 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 transition-all duration-200"
+                                        >
+                                            Find a Vet
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+                                        {prePaymentConsultations.map((c) => {
+                                            const statusConfig = {
+                                                pending:  { label: 'Waiting for vet…',    badge: 'bg-yellow-100 text-yellow-700', icon: '⏳' },
+                                                accepted: { label: 'Accepted — Pay Now!', badge: 'bg-blue-100 text-blue-700',    icon: '✅' },
+                                                rejected: { label: 'Request Rejected',    badge: 'bg-red-100 text-red-700',      icon: '❌' },
+                                            };
+                                            const cfg = statusConfig[c.status] || statusConfig.pending;
+                                            return (
+                                                <div key={c.id} className="bg-white border border-gray-100 rounded-2xl p-5 hover:shadow-lg transition-all">
+                                                    <div className="flex items-start justify-between mb-3">
+                                                        <div>
+                                                            <h3 className="font-bold text-gray-900">Dr. {c.vet_name}</h3>
+                                                            <p className="text-xs text-gray-500">{c.pet_name} • {c.pet_type}</p>
+                                                        </div>
+                                                        <span className={`px-2 py-1 rounded-full text-xs font-bold ${cfg.badge}`}>
+                                                            {cfg.icon} {cfg.label}
+                                                        </span>
+                                                    </div>
+
+                                                    {c.condition && (
+                                                        <p className="text-sm text-gray-500 mb-3 bg-gray-50 rounded-lg px-3 py-2">
+                                                            <span className="font-medium">Condition:</span> {c.condition}
+                                                        </p>
+                                                    )}
+
+                                                    <div className="flex items-center justify-between mb-3">
+                                                        <span className="font-bold text-gray-900">PKR {c.total_amount}</span>
+                                                        <span className="text-xs text-gray-400">
+                                                            {new Date(c.created_at).toLocaleDateString()}
+                                                        </span>
+                                                    </div>
+
+                                                    {/* Actions */}
+                                                    <div className="flex gap-2">
+                                                        {c.status === 'accepted' && (
+                                                            <button
+                                                                onClick={() => onPayConsultation && onPayConsultation(c)}
+                                                                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded-xl text-sm transition-all shadow-lg shadow-blue-200"
+                                                            >
+                                                                💳 Pay Now
+                                                            </button>
+                                                        )}
+                                                        {c.status === 'pending' && (
+                                                            <button
+                                                                onClick={() => onCancelAppointment && onCancelAppointment(c.id, 'consultation')}
+                                                                className="flex-1 bg-white border border-red-200 text-red-600 font-bold py-2 rounded-xl text-sm hover:bg-red-50 transition-all flex items-center justify-center gap-1"
+                                                            >
+                                                                <X size={14} /> Cancel Request
+                                                            </button>
+                                                        )}
+                                                        {c.status === 'rejected' && (
+                                                            <button
+                                                                onClick={() => onNavigate && onNavigate('veterinarians')}
+                                                                className="flex-1 bg-gray-100 text-gray-600 font-bold py-2 rounded-xl text-sm hover:bg-gray-200 transition-all"
+                                                            >
+                                                                Try Another Vet
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                );
+                            })()}
+                        </div>
+
+                        {/* ── My Pets & Recent Diagnosis ──────────────── */}
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
                             {/* My Pets */}
                             <div>

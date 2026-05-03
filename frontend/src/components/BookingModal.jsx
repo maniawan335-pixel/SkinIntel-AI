@@ -1,57 +1,65 @@
-import React, { useState } from 'react';
-import { X, Calendar, Clock, Video, MapPin, CheckCircle, User, Stethoscope } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Calendar, Clock, User, Stethoscope, PawPrint } from 'lucide-react';
 import { translations } from '../utils/translations';
 
-const BookingModal = ({ isOpen, onClose, vetName, onConfirm, language = 'en' }) => {
+const BookingModal = ({ isOpen, onClose, vetName, vetEmail, onConfirm, language = 'en', myPets = [] }) => {
     if (!isOpen) return null;
 
     const t = translations[language];
     const styles = {
         label: "block text-sm font-bold text-gray-700 mb-2",
         input: "w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 outline-none transition-all",
-        radioCard: "flex items-center gap-3 p-4 rounded-xl border-2 cursor-pointer transition-all",
         textarea: "w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 outline-none transition-all resize-none",
-        checkbox: "flex items-center gap-3 p-3 rounded-lg border border-gray-200 cursor-pointer hover:border-orange-300 transition-all"
     };
 
     const modalText = t.booking || {};
 
     const [date, setDate] = useState('');
     const [time, setTime] = useState('');
-    const [type, setType] = useState('video');
+    const [type] = useState('video'); // Fixed to video
 
-    // Pet Information
-    const [petAge, setPetAge] = useState('');
-    const [petGender, setPetGender] = useState('');
-    const [petBreed, setPetBreed] = useState('');
+    // Pet selection — pick from registered pets or enter manually
+    const hasPets = myPets.length > 0;
+    const [selectedPetId, setSelectedPetId] = useState(hasPets ? myPets[0].id : null);
+
+    // Derived from selected pet (or manual entry if no pets)
+    const [petName, setPetName] = useState(hasPets ? myPets[0].name : '');
+    const [petType, setPetType] = useState(hasPets ? (myPets[0].pet_type || 'dog') : 'dog');
+    const [petAge, setPetAge] = useState(hasPets ? (myPets[0].age || '') : '');
+    const [petGender, setPetGender] = useState(hasPets ? (myPets[0].gender || '') : '');
+    const [petBreed, setPetBreed] = useState(hasPets ? (myPets[0].breed || '') : '');
 
     // Symptoms
     const [symptoms, setSymptoms] = useState('');
 
-    // Vet Specialty
-    const [specialty, setSpecialty] = useState('dermatology');
-
-    const specialties = [
-        { id: 'dermatology', label: modalText.dermatology || 'Dermatology (Skin)', icon: '🔬' },
-        { id: 'general', label: modalText.generalPractice || 'General Practice', icon: '🏥' },
-        { id: 'internal', label: modalText.internalMedicine || 'Internal Medicine', icon: '💊' },
-        { id: 'surgery', label: modalText.surgery || 'Surgery', icon: '🔪' },
-        { id: 'emergency', label: modalText.emergency || 'Emergency Care', icon: '🚨' }
-    ];
+    const handlePetSelect = (e) => {
+        const petId = parseInt(e.target.value);
+        const pet = myPets.find(p => p.id === petId);
+        if (pet) {
+            setSelectedPetId(petId);
+            setPetName(pet.name);
+            setPetType(pet.pet_type || 'dog');
+            setPetAge(pet.age || '');
+            setPetGender(pet.gender || '');
+            setPetBreed(pet.breed || '');
+        }
+    };
 
     const handleSubmit = (e) => {
         e.preventDefault();
         onConfirm({
             vetName,
+            vetEmail,
             date,
             time,
             type,
-            price: type === 'video' ? '$45' : '$75',
+            price: '$45',
+            petName,
+            petType,
             petAge,
             petGender,
             petBreed,
-            symptoms,
-            specialty
+            symptoms
         });
     };
 
@@ -78,43 +86,88 @@ const BookingModal = ({ isOpen, onClose, vetName, onConfirm, language = 'en' }) 
                                 <User size={18} className="text-blue-600" />
                                 {modalText.petInfo || 'Pet Information'}
                             </h3>
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <div>
-                                    <label className={styles.label}>{modalText.petAge || 'Pet Age'}</label>
-                                    <input
-                                        type="text"
-                                        required
-                                        placeholder="e.g., 3 years"
-                                        className={styles.input}
-                                        value={petAge}
-                                        onChange={(e) => setPetAge(e.target.value)}
-                                    />
+
+                            {hasPets ? (
+                                /* ── Select from registered pets ── */
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className={styles.label}>Select Your Pet</label>
+                                        <select
+                                            required
+                                            className={styles.input}
+                                            value={selectedPetId || ''}
+                                            onChange={handlePetSelect}
+                                        >
+                                            {myPets.map(pet => (
+                                                <option key={pet.id} value={pet.id}>
+                                                    {pet.name} ({pet.pet_type || 'Pet'})
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    {/* Read-only pet detail summary */}
+                                    {selectedPetId && (() => {
+                                        const pet = myPets.find(p => p.id === selectedPetId);
+                                        return pet ? (
+                                            <div className="grid grid-cols-3 gap-3 text-sm">
+                                                <div className="bg-white rounded-lg p-3 border border-blue-100 text-center">
+                                                    <p className="text-xs text-gray-400 font-bold uppercase tracking-wide">Breed</p>
+                                                    <p className="font-bold text-gray-800 truncate">{pet.breed || '—'}</p>
+                                                </div>
+                                                <div className="bg-white rounded-lg p-3 border border-blue-100 text-center">
+                                                    <p className="text-xs text-gray-400 font-bold uppercase tracking-wide">Age</p>
+                                                    <p className="font-bold text-gray-800">{pet.age || '—'}</p>
+                                                </div>
+                                                <div className="bg-white rounded-lg p-3 border border-blue-100 text-center">
+                                                    <p className="text-xs text-gray-400 font-bold uppercase tracking-wide">Gender</p>
+                                                    <p className="font-bold text-gray-800 capitalize">{pet.gender || '—'}</p>
+                                                </div>
+                                            </div>
+                                        ) : null;
+                                    })()}
                                 </div>
-                                <div>
-                                    <label className={styles.label}>{modalText.petGender || 'Pet Gender'}</label>
-                                    <select
-                                        required
-                                        className={styles.input}
-                                        value={petGender}
-                                        onChange={(e) => setPetGender(e.target.value)}
-                                    >
-                                        <option value="">Select</option>
-                                        <option value="male">{modalText.male || 'Male'}</option>
-                                        <option value="female">{modalText.female || 'Female'}</option>
-                                    </select>
+                            ) : (
+                                /* ── Manual entry (no pets registered) ── */
+                                <div className="space-y-4">
+                                    <div className="flex items-center gap-2 bg-yellow-50 border border-yellow-200 rounded-lg px-3 py-2 text-sm text-yellow-700">
+                                        <span>⚠️</span>
+                                        <span>No pets registered yet. Please add a pet from your dashboard first, or fill in the details below.</span>
+                                    </div>
+                                    <div>
+                                        <label className={styles.label}>Pet Name</label>
+                                        <input type="text" required placeholder="e.g., Buddy" className={styles.input} value={petName} onChange={e => setPetName(e.target.value)} />
+                                    </div>
+                                    <div>
+                                        <label className={styles.label}>{modalText.petType || 'Pet Type'}</label>
+                                        <select required className={styles.input} value={petType} onChange={e => setPetType(e.target.value)}>
+                                            <option value="dog">{modalText.petTypes?.dog || 'Dog'}</option>
+                                            <option value="cat">{modalText.petTypes?.cat || 'Cat'}</option>
+                                            <option value="rabbit">{modalText.petTypes?.rabbit || 'Rabbit'}</option>
+                                            <option value="bird">{modalText.petTypes?.bird || 'Bird'}</option>
+                                            <option value="other">{modalText.petTypes?.other || 'Other'}</option>
+                                        </select>
+                                    </div>
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        <div>
+                                            <label className={styles.label}>{modalText.petAge || 'Pet Age'}</label>
+                                            <input type="text" required placeholder="e.g., 3 years" className={styles.input} value={petAge} onChange={e => setPetAge(e.target.value)} />
+                                        </div>
+                                        <div>
+                                            <label className={styles.label}>{modalText.petGender || 'Pet Gender'}</label>
+                                            <select required className={styles.input} value={petGender} onChange={e => setPetGender(e.target.value)}>
+                                                <option value="">Select</option>
+                                                <option value="male">{modalText.male || 'Male'}</option>
+                                                <option value="female">{modalText.female || 'Female'}</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className={styles.label}>{modalText.petBreed || 'Pet Breed'}</label>
+                                            <input type="text" required placeholder="e.g., Golden Retriever" className={styles.input} value={petBreed} onChange={e => setPetBreed(e.target.value)} />
+                                        </div>
+                                    </div>
                                 </div>
-                                <div>
-                                    <label className={styles.label}>{modalText.petBreed || 'Pet Breed'}</label>
-                                    <input
-                                        type="text"
-                                        required
-                                        placeholder="e.g., Golden Retriever"
-                                        className={styles.input}
-                                        value={petBreed}
-                                        onChange={(e) => setPetBreed(e.target.value)}
-                                    />
-                                </div>
-                            </div>
+                            )}
                         </div>
 
                         {/* Symptoms Section */}
@@ -131,58 +184,6 @@ const BookingModal = ({ isOpen, onClose, vetName, onConfirm, language = 'en' }) 
                                 value={symptoms}
                                 onChange={(e) => setSymptoms(e.target.value)}
                             />
-                        </div>
-
-                        {/* Vet Specialty Section */}
-                        <div>
-                            <label className={styles.label}>{modalText.vetSpecialty || 'Vet Specialty Needed'}</label>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                {specialties.map((spec) => (
-                                    <div
-                                        key={spec.id}
-                                        className={`${styles.checkbox} ${specialty === spec.id ? 'border-orange-500 bg-orange-50' : ''}`}
-                                        onClick={() => setSpecialty(spec.id)}
-                                    >
-                                        <span className="text-2xl">{spec.icon}</span>
-                                        <span className="flex-1 font-medium text-gray-700">{spec.label}</span>
-                                        {specialty === spec.id && <CheckCircle size={18} className="text-orange-500" />}
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-
-                        {/* Consultation Type */}
-                        <div>
-                            <label className={styles.label}>{modalText.type || 'Consultation Type'}</label>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div
-                                    className={`${styles.radioCard} ${type === 'video' ? 'border-orange-500 bg-orange-50' : 'border-gray-200 hover:border-orange-200'}`}
-                                    onClick={() => setType('video')}
-                                >
-                                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${type === 'video' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-500'}`}>
-                                        <Video size={20} />
-                                    </div>
-                                    <div>
-                                        <div className="font-bold text-gray-900">{modalText.video || 'Video Call'}</div>
-                                        <div className="text-xs text-gray-500">$45</div>
-                                    </div>
-                                    {type === 'video' && <CheckCircle size={18} className="ml-auto text-orange-500" />}
-                                </div>
-
-                                <div
-                                    className={`${styles.radioCard} ${type === 'clinic' ? 'border-orange-500 bg-orange-50' : 'border-gray-200 hover:border-orange-200'}`}
-                                    onClick={() => setType('clinic')}
-                                >
-                                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${type === 'clinic' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-500'}`}>
-                                        <MapPin size={20} />
-                                    </div>
-                                    <div>
-                                        <div className="font-bold text-gray-900">{modalText.clinic || 'Clinic Visit'}</div>
-                                        <div className="text-xs text-gray-500">$75</div>
-                                    </div>
-                                    {type === 'clinic' && <CheckCircle size={18} className="ml-auto text-orange-500" />}
-                                </div>
-                            </div>
                         </div>
 
                         {/* Date & Time */}
@@ -217,8 +218,8 @@ const BookingModal = ({ isOpen, onClose, vetName, onConfirm, language = 'en' }) 
 
                         {/* Summary Price */}
                         <div className="bg-gradient-to-r from-orange-50 to-orange-100 p-4 rounded-xl flex justify-between items-center border border-orange-200">
-                            <span className="font-bold text-gray-700">Total Price</span>
-                            <span className="font-bold text-2xl text-orange-600">{type === 'video' ? '$45' : '$75'}</span>
+                            <span className="font-bold text-gray-700">Total Price (Video Call)</span>
+                            <span className="font-bold text-2xl text-orange-600">$45</span>
                         </div>
 
                         {/* Actions */}

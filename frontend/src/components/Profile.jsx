@@ -73,7 +73,7 @@ const Profile = ({ onBack, language = 'en', setLanguage, user, onLogout }) => {
             if (profilePhotoFile) {
                 formData.append('profile_photo', profilePhotoFile);
             }
-            await updateProfile(user?.email, formData);
+            await updateProfile(formData);
             showFeedback('success', 'Profile updated successfully!');
             setIsEditingProfile(false);
             setProfilePhotoFile(null);

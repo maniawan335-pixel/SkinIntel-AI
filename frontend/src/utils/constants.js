@@ -1,0 +1,22 @@
+export const VET_SPECIALTIES = [
+    "Internal Medicine",
+    "Surgery",
+    "Dermatology",
+    "Cardiology",
+    "Neurology",
+    "Oncology",
+    "Ophthalmology",
+    "Dentistry",
+    "Radiology",
+    "Pathology",
+    "Anesthesiology",
+    "Nutrition",
+    "Behavior Medicine",
+    "Toxicology",
+    "Theriogenology (Reproduction)",
+    "Epidemiology",
+    "Public Health",
+    "Preventive Medicine",
+    "Rehabilitation / Physiotherapy",
+    "Emergency & Critical Care"
+];

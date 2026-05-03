@@ -16,7 +16,7 @@ def predict_disease(request):
         return Response({'error': 'No image provided'}, status=status.HTTP_400_BAD_REQUEST)
 
     img_file = request.FILES['image']
-    owner_email = request.data.get('owner_email', '')
+    owner_email = request.user.email
     pet_name = request.data.get('pet_name', 'Unknown Pet')
     symptoms = request.data.get('symptoms', '')
     
@@ -97,10 +97,7 @@ def predict_disease(request):
 
 @api_view(['GET'])
 def get_diagnoses(request):
-    owner_email = request.query_params.get('owner_email')
-    
-    if not owner_email:
-        return Response({'error': 'owner_email is required'}, status=status.HTTP_400_BAD_REQUEST)
+    owner_email = request.user.email
     
     diagnoses = Diagnosis.objects.filter(owner_email=owner_email)
     

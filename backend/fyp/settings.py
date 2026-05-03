@@ -16,12 +16,32 @@ from pathlib import Path
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Load environment variables from .env file
+try:
+    from dotenv import load_dotenv
+    load_dotenv(BASE_DIR / '.env')
+except ImportError:
+    pass  # python-dotenv not installed; fall back to OS env vars
+
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = 'django-insecure-fkxh2x5op!xbd3==g-99aoro75q^@t-dfpwija8@x%^&b%qvad'
+
+# Agora Video SDK credentials (loaded from .env)
+AGORA_APP_ID = os.environ.get('AGORA_APP_ID', '')
+AGORA_APP_CERTIFICATE = os.environ.get('AGORA_APP_CERTIFICATE', '')
+
+# Safepay credentials
+SAFEPAY_PUBLIC_KEY = os.environ.get('SAFEPAY_PUBLIC_KEY', '')
+SAFEPAY_SECRET_KEY = os.environ.get('SAFEPAY_SECRET_KEY', '')
+SAFEPAY_SANDBOX_URL = os.environ.get('SAFEPAY_SANDBOX_URL', 'https://sandbox.api.getsafepay.com')
+SAFEPAY_CHECKOUT_URL = os.environ.get('SAFEPAY_CHECKOUT_URL', 'https://sandbox.checkout.getsafepay.com')
+SUCCESS_URL = os.environ.get('SUCCESS_URL', 'http://localhost:5173/payment-success')
+FAILURE_URL = os.environ.get('FAILURE_URL', 'http://localhost:5173/payment-failed')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
@@ -42,10 +62,12 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
 
     'rest_framework',   # REST framework
+    'rest_framework_simplejwt', # JWT Auth
     'accounts',         # your signup app
     'corsheaders',      # CORS
     'diagnosis',
     'pets',
+    'payments',
 ]
 
 MIDDLEWARE = [
@@ -57,6 +79,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'fyp.middleware.CrossOriginResourcePolicyMiddleware',
 ]
 
 ROOT_URLCONF = 'fyp.urls'
@@ -111,9 +134,25 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # REST Framework basic settings
 REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'accounts.authentication.CustomJWTAuthentication',
+    ),
     'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.AllowAny',
+        'rest_framework.permissions.IsAuthenticated',
     ]
+}
+
+from datetime import timedelta
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(days=1),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    'ROTATE_REFRESH_TOKENS': False,
+    'BLACKLIST_AFTER_ROTATION': True,
+    'ALGORITHM': 'HS256',
+    'SIGNING_KEY': SECRET_KEY,
+    'AUTH_HEADER_TYPES': ('Bearer',),
+    'USER_ID_FIELD': 'id',
+    'USER_ID_CLAIM': 'user_id',
 }
 
 # Internationalization

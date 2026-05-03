@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
     LogOut,
     Calendar,
@@ -20,30 +20,37 @@ import {
     Plus,
     Minus,
     Save,
-    Trash2
+    Trash2,
+    History,
+    Camera
 } from 'lucide-react';
 import { translations } from '../utils/translations';
+import { getVetProfile, updateVetProfile, predictDisease, getDiagnoses, acceptConsultation, rejectConsultation, saveVetSchedule, getVetEarnings, getVetReviews } from '../utils/api';
+import { diseaseData } from '../utils/diseaseData';
+import { generateDiagnosisPDF } from '../utils/generatePdf';
+import { VET_SPECIALTIES } from '../utils/constants';
+import NotificationBell from './NotificationBell';
+import { X, Check, Stethoscope } from 'lucide-react';
+import MedicalHistory from './MedicalHistory';
 
 const VetDashboard = ({
+    user,
     onLogout,
     userName = "Dr. Smith",
     language = 'en',
     setLanguage,
     onNavigate,
     appointments = [],
+    consultations = [],
     onJoinCall,
     onCancelAppointment,
-    onAcceptAppointment
+    onAcceptAppointment,
+    onConsultationsUpdated
 }) => {
     const t = translations[language];
     const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
-    const [isOnline, setIsOnline] = useState(true);
     const [activeTab, setActiveTab] = useState('dashboard');
-    const [notifications, setNotifications] = useState([
-        { id: 1, text: "New consultation request from Sarah", time: "2 mins ago", read: false },
-        { id: 2, text: "Appointment with Max starting in 15 mins", time: "1 hour ago", read: false },
-        { id: 3, text: "System maintenance scheduled for tonight", time: "5 hours ago", read: true }
-    ]);
+    const [notifications, setNotifications] = useState([]);
     const [showNotifications, setShowNotifications] = useState(false);
     const unreadNotifications = notifications.filter(n => !n.read).length;
     const [prevAppointmentCount, setPrevAppointmentCount] = useState(appointments.length);
@@ -92,39 +99,118 @@ const VetDashboard = ({
         return () => clearInterval(id);
     }, [appointments]);
 
-    // Reviews State
-    const [reviews, setReviews] = useState([
-        { id: 1, author: "Sarah Jenkins", rating: 5, date: "2024-02-12", text: "Dr. Smith was amazing with Bella! Very thorough and kind.", reply: "" },
-        { id: 2, author: "Mike Ross", rating: 4, date: "2024-02-10", text: "Good consultation, but connection was a bit unstable.", reply: "Thank you for the feedback, Mike. We are working on improving our connection quality." },
-        { id: 3, author: "Emily Chen", rating: 5, date: "2024-02-05", text: "Best vet ever! Solved the issue in one call.", reply: "" }
-    ]);
+    // Reviews State — loaded from real backend
+    const [reviews, setReviews] = useState([]);
+    const [reviewsLoading, setReviewsLoading] = useState(false);
+    const [reviewsAvg, setReviewsAvg] = useState(5.0);
+    const [reviewsCount, setReviewsCount] = useState(0);
     const [replyText, setReplyText] = useState({});
+
+    const fetchReviews = () => {
+        setReviewsLoading(true);
+        getVetReviews()
+            .then(data => {
+                setReviews(data.reviews || []);
+                setReviewsAvg(data.average || 5.0);
+                setReviewsCount(data.count || 0);
+            })
+            .catch(err => console.error('Failed to load reviews', err))
+            .finally(() => setReviewsLoading(false));
+    };
+
+    React.useEffect(() => {
+        if (user?.email && activeTab === 'reviews') {
+            fetchReviews();
+        }
+    }, [user?.email, activeTab]);
 
     const handleReplyChange = (reviewId, text) => {
         setReplyText({ ...replyText, [reviewId]: text });
     };
 
     const submitReply = (reviewId) => {
+        // Reply feature is local-only for now (vet response not stored in DB)
         const updatedReviews = reviews.map(r =>
             r.id === reviewId ? { ...r, reply: replyText[reviewId] } : r
         );
         setReviews(updatedReviews);
         setReplyText({ ...replyText, [reviewId]: '' });
-        alert("Reply posted successfully!");
     };
-
 
 
     // AI Assist State
     const [showAIAssistModal, setShowAIAssistModal] = useState(false);
     const [aiContextFile, setAiContextFile] = useState(null);
+    const [aiImagePreview, setAiImagePreview] = useState(null);
+    const [aiSelectedPatient, setAiSelectedPatient] = useState('');
+    const [aiSymptoms, setAiSymptoms] = useState('');
+    const [aiIsAnalyzing, setAiIsAnalyzing] = useState(false);
+    const [aiDiagnosisResult, setAiDiagnosisResult] = useState(null);
+    const [aiDiagnosisHistory, setAiDiagnosisHistory] = useState([]);
+    const [aiResultTab, setAiResultTab] = useState('preview');
 
     const handleFileUpload = (e) => {
         const file = e.target.files[0];
         if (file) {
             setAiContextFile(file);
+            setAiImagePreview(URL.createObjectURL(file));
         }
     };
+
+    const handleAnalyzeCase = async () => {
+        if (!aiContextFile) { alert('Please upload an image first.'); return; }
+        setAiIsAnalyzing(true);
+        try {
+            const formData = new FormData();
+            formData.append('image', aiContextFile);
+            formData.append('owner_email', user?.email || '');
+            // Use the selected patient name as pet_name so it saves in history
+            const patientLabel = aiSelectedPatient || 'Patient';
+            formData.append('pet_name', patientLabel);
+            formData.append('symptoms', aiSymptoms);
+
+            const result = await predictDisease(formData);
+
+            let disease = result.disease;
+            if (['dermatitis', 'hotspots', 'ringworm'].includes(disease.toLowerCase())) disease = 'ringworm';
+            if (disease.toLowerCase() === 'mange') disease = 'sarcoptic mange';
+            if (disease.toLowerCase() === 'demodicosis') disease = 'demodicosis (demodectic mange)';
+
+            if (disease.toLowerCase() === 'fungal infection') {
+                setAiDiagnosisResult({ isUncertain: true, image: aiImagePreview });
+            } else {
+                const info = diseaseData[disease] || {};
+                setAiDiagnosisResult({
+                    condition: disease,
+                    confidence: `${result.confidence}%`,
+                    confidenceLevel: result.confidence > 85 ? 'High' : 'Medium',
+                    description: info.overview || 'Please consult clinical references.',
+                    symptoms: info.symptoms,
+                    treatment: info.treatment,
+                    precautions: info.precautions,
+                    image: aiImagePreview,
+                    patientLabel,
+                    date: new Date().toLocaleDateString()
+                });
+                // Refresh history
+                if (user?.email) {
+                    getDiagnoses(user.email).then(setAiDiagnosisHistory).catch(() => {});
+                }
+            }
+        } catch (err) {
+            console.error('AI Assist Error', err);
+            alert('Analysis failed. Please try again.');
+        } finally {
+            setAiIsAnalyzing(false);
+        }
+    };
+
+    // Load AI history on mount
+    React.useEffect(() => {
+        if (user?.email) {
+            getDiagnoses(user.email).then(setAiDiagnosisHistory).catch(() => {});
+        }
+    }, [user?.email]);
 
     // Request Details Modal State
     const [showRequestModal, setShowRequestModal] = useState(false);
@@ -170,24 +256,74 @@ const VetDashboard = ({
         }
     };
 
+    // Profile image upload state
+    const profileImageInputRef = useRef(null);
+    const [profileImagePreview, setProfileImagePreview] = useState(null);
+    const [profileImageFile, setProfileImageFile] = useState(null);
+
+    // Today's Earnings State
+    const [todaysEarnings, setTodaysEarnings] = useState(null);
+
+    React.useEffect(() => {
+        if (user?.email) {
+            getVetEarnings()
+                .then(data => setTodaysEarnings(data.earnings))
+                .catch(() => {});
+        }
+    }, [user?.email]);
+
     // Profile Management State
     const [isEditingProfile, setIsEditingProfile] = useState(false);
     const [profileData, setProfileData] = useState({
         fullName: userName,
-        email: 'vet@example.com',
-        phone: '+1 234 567 8900',
-        licenseNumber: 'VET12345',
-        specialization: 'Dermatology',
-        experience: '5 years',
-        clinicName: 'Pet Care Clinic',
-        address: '123 Main Street, City, State'
+        email: user?.email || '',
+        phone: '',
+        licenseNumber: '',
+        specialization: '',
+        experience: '',
+        clinicName: '',
+        address: '',
+        headline: '',
+        bio: '',
+        consultationFee: '1000',
+        isAvailable: true,
+        profileImage: null,
     });
+    const [showSpecialtyDropdown, setShowSpecialtyDropdown] = useState(false);
+
+    React.useEffect(() => {
+        if (user?.email && activeTab === 'profile') {
+            getVetProfile().then(data => {
+                setProfileData(prev => ({
+                    ...prev,
+                    fullName: data.full_name || userName,
+                    email: data.email || user.email,
+                    phone: data.phone || '',
+                    licenseNumber: data.license_number || '',
+                    specialization: data.specialization || '',
+                    experience: data.experience || '',
+                    clinicName: data.clinic_name || '',
+                    address: data.clinic_address || '',
+                    headline: data.headline || '',
+                    bio: data.bio || '',
+                    consultationFee: data.consultation_fee || '1000',
+                    isAvailable: data.is_available !== undefined ? data.is_available : true,
+                    profileImage: data.profile_photo || null,
+                }));
+                if (data.profile_photo) setProfileImagePreview(data.profile_photo);
+                if (data.availability_schedule && Object.keys(data.availability_schedule).length > 0) {
+                    setAvailabilitySchedule(data.availability_schedule);
+                }
+            }).catch(err => console.error('Failed to load profile', err));
+        }
+    }, [user?.email, activeTab, userName]);
 
     const [passwordData, setPasswordData] = useState({
         currentPassword: '',
         newPassword: '',
         confirmPassword: ''
     });
+    const [showPasswordModal, setShowPasswordModal] = useState(false);
 
     const handlePasswordChange = (e) => {
         e.preventDefault();
@@ -197,6 +333,7 @@ const VetDashboard = ({
         }
         alert("Password updated successfully!");
         setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
+        setShowPasswordModal(false);
     };
 
     const [availabilitySchedule, setAvailabilitySchedule] = useState({
@@ -253,10 +390,16 @@ const VetDashboard = ({
         setScheduleSaved(false);
     };
 
-    const handleSaveSchedule = () => {
-        // In real app, this would save to backend
-        setScheduleSaved(true);
-        setTimeout(() => setScheduleSaved(false), 3000);
+    const handleSaveSchedule = async () => {
+        try {
+            await saveVetSchedule(availabilitySchedule);
+            setScheduleSaved(true);
+            setTimeout(() => setScheduleSaved(false), 3000);
+        } catch (err) {
+            console.error('Failed to save schedule', err);
+            setScheduleSaved(true); // still show as saved locally
+            setTimeout(() => setScheduleSaved(false), 3000);
+        }
     };
 
     const dayLabels = {
@@ -279,33 +422,33 @@ const VetDashboard = ({
     const currentLangName = languages.find(l => l.code === language)?.name || 'English';
 
 
-    // Use real appointments data from props instead of mock data
-    // IMPORTANT: Track originalIndex so accept/decline affects the correct appointment
+    // Request images from pet owner's consultation data
     const pendingRequests = appointments.map((apt, index) => ({ ...apt, originalIndex: index }))
         .filter(apt => apt.status === 'pending')
         .map((apt) => ({
-            id: apt.originalIndex,
+            id: apt.id,
+            originalIndex: apt.originalIndex,
             patientName: apt.petOwner || "Unknown Patient",
-            petName: apt.petName || "Pet",
-            petType: apt.petType || "Unknown",
+            petName: apt.petName || null,
+            petType: apt.petType || null,
             date: apt.date,
-            condition: apt.condition || "No condition specified",
+            condition: apt.condition || null,
             price: apt.price || "$0",
             type: apt.type || "video",
-            symptoms: apt.condition || "Excessive scratching, redness behind ears.",
+            symptoms: apt.condition || null,
             isEmergency: apt.isEmergency || false,
             specialty: apt.specialty || 'general',
-            duration: "3 days",
-            images: [
-                "https://images.unsplash.com/photo-1576201836106-db1758fd1c97?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80",
-                "https://images.unsplash.com/photo-1548767797-d8c844163c4c?ixlib=rb-4.0.3&auto=format&fit=crop&w=150&q=80"
-            ]
+            duration: null,
+            images: apt.condition_image_1 || apt.condition_image_2
+                ? [apt.condition_image_1, apt.condition_image_2].filter(Boolean)
+                : [],
         }));
 
     const confirmedAppointments = appointments.map((apt, index) => ({ ...apt, originalIndex: index }))
         .filter(apt => apt.status === 'confirmed')
         .map((apt) => ({
-            id: apt.originalIndex,
+            id: apt.id,
+            originalIndex: apt.originalIndex,
             patientName: apt.petOwner || apt.vetName || "Unknown Patient",
             petName: apt.petName || "Pet",
             petType: apt.petType || "Unknown",
@@ -320,7 +463,9 @@ const VetDashboard = ({
     // Stats for vet
     const totalConsultations = appointments.length;
     const pendingApprovals = pendingRequests.length;
-    const todaysEarnings = "$645"; // This can be calculated from appointments
+    const todayEarningsDisplay = todaysEarnings !== null
+        ? `PKR ${todaysEarnings.toFixed(0)}`
+        : 'Calculating...';
 
     const stats = [
         {
@@ -336,8 +481,8 @@ const VetDashboard = ({
             color: 'orange'
         },
         {
-            label: t.vetDashboard?.todaysEarnings || "Today's Earnings",
-            value: todaysEarnings,
+            label: "Today's Earnings",
+            value: todayEarningsDisplay,
             icon: DollarSign,
             color: 'green'
         },
@@ -347,7 +492,7 @@ const VetDashboard = ({
         { id: 'dashboard', label: t.vetDashboard?.dashboard || 'Dashboard' },
         { id: 'availability', label: t.vetDashboard?.availability || 'Availability' },
         { id: 'consultations', label: t.vetDashboard?.consultations || 'Consultations' },
-
+        { id: 'history', label: 'History' },
         { id: 'reviews', label: 'Reviews' },
         { id: 'profile', label: t.vetDashboard?.profile || 'Profile' }
     ];
@@ -355,9 +500,33 @@ const VetDashboard = ({
 
 
     // Profile Management Functions
-    const handleSaveProfile = () => {
-        // Here you would typically save to backend
-        setIsEditingProfile(false);
+    const handleSaveProfile = async () => {
+        try {
+            const formData = new FormData();
+            formData.append('full_name', profileData.fullName);
+            formData.append('phone', profileData.phone);
+            formData.append('license_number', profileData.licenseNumber);
+            formData.append('specialization', profileData.specialization);
+            formData.append('experience', profileData.experience);
+            formData.append('clinic_name', profileData.clinicName);
+            formData.append('clinic_address', profileData.address);
+            formData.append('headline', profileData.headline);
+            formData.append('bio', profileData.bio);
+            formData.append('consultation_fee', profileData.consultationFee);
+            if (profileImageFile) {
+                formData.append('profile_photo', profileImageFile);
+            }
+            const result = await updateVetProfile(formData);
+            if (result.profile_photo) {
+                setProfileImagePreview(result.profile_photo);
+                setProfileData(prev => ({ ...prev, profileImage: result.profile_photo }));
+            }
+            setProfileImageFile(null);
+            setIsEditingProfile(false);
+        } catch (error) {
+            console.error(error);
+            alert('Failed to update profile.');
+        }
     };
 
     const handleCancelEdit = () => {
@@ -397,42 +566,12 @@ const VetDashboard = ({
                     </div>
 
                     <div className="flex items-center gap-4">
-                        {/* Notifications */}
-                        <div className="relative">
-                            <button
-                                onClick={() => setShowNotifications(!showNotifications)}
-                                className="relative p-2 text-gray-400 hover:text-gray-600 transition-colors"
-                            >
-                                <Bell size={20} />
-                                {unreadNotifications > 0 && (
-                                    <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full"></span>
-                                )}
-                            </button>
-
-                            {showNotifications && (
-                                <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden z-50">
-                                    <div className="p-3 border-b border-gray-100 flex justify-between items-center">
-                                        <h3 className="font-bold text-gray-900 text-sm">Notifications</h3>
-                                        <span className="text-xs text-orange-500 cursor-pointer" onClick={() => {
-                                            const updated = notifications.map(n => ({ ...n, read: true }));
-                                            setNotifications(updated);
-                                        }}>Mark all read</span>
-                                    </div>
-                                    <div className="max-h-64 overflow-y-auto">
-                                        {notifications.length === 0 ? (
-                                            <p className="text-center py-4 text-gray-500 text-sm">No notifications</p>
-                                        ) : (
-                                            notifications.map(n => (
-                                                <div key={n.id} className={`p-3 border-b border-gray-50 hover:bg-gray-50 transition-colors ${!n.read ? 'bg-orange-50/50' : ''}`}>
-                                                    <p className="text-sm text-gray-800">{n.text}</p>
-                                                    <p className="text-xs text-gray-400 mt-1">{n.time}</p>
-                                                </div>
-                                            ))
-                                        )}
-                                    </div>
-                                </div>
-                            )}
-                        </div>
+                        {/* DB-backed Notification Bell */}
+                        <NotificationBell
+                            user={user}
+                            userRole="vet"
+                            onNavigate={onNavigate}
+                        />
 
                         {/* Language Selector */}
                         <div className="relative">
@@ -481,12 +620,17 @@ const VetDashboard = ({
                             <div className="flex items-center gap-2 bg-white/20 backdrop-blur-sm px-4 py-2 rounded-lg">
                                 <span className="text-sm font-medium">{t.vetDashboard?.availability || "Availability"}</span>
                                 <button
-                                    onClick={() => setIsOnline(!isOnline)}
-                                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${isOnline ? 'bg-green-500' : 'bg-gray-400'}`}
+                                    onClick={() => {
+                                        const newVal = !profileData.isAvailable;
+                                        setProfileData(prev => ({ ...prev, isAvailable: newVal }));
+                                        updateVetProfile({ is_available: newVal })
+                                            .catch(err => console.error("Failed to update availability", err));
+                                    }}
+                                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${profileData.isAvailable ? 'bg-green-500' : 'bg-gray-400'}`}
                                 >
-                                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${isOnline ? 'translate-x-6' : 'translate-x-1'}`} />
+                                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${profileData.isAvailable ? 'translate-x-6' : 'translate-x-1'}`} />
                                 </button>
-                                <span className="text-sm font-bold">{isOnline ? (t.vetDashboard?.online || "Online") : (t.vetDashboard?.offline || "Offline")}</span>
+                                <span className="text-sm font-bold">{profileData.isAvailable ? (t.vetDashboard?.online || "Online") : (t.vetDashboard?.offline || "Offline")}</span>
                             </div>
                             {/* Logout Button */}
                             <button
@@ -549,166 +693,266 @@ const VetDashboard = ({
                     </div>
                 </div>
 
+
                 {/* AI Assist Modal */}
                 {showAIAssistModal && (
                     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-                        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-                            <div className="sticky top-0 bg-white border-b border-gray-200 p-6 rounded-t-2xl flex justify-between items-center">
+                        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[93vh] overflow-y-auto">
+                            {/* Header */}
+                            <div className="sticky top-0 bg-white border-b border-gray-200 p-5 rounded-t-2xl flex justify-between items-center z-10">
                                 <div className="flex items-center gap-3">
                                     <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center">
                                         <Sparkles className="w-6 h-6 text-orange-600" />
                                     </div>
-                                    <h3 className="text-2xl font-bold text-gray-900">Veteris AI Associate</h3>
+                                    <div>
+                                        <h3 className="text-xl font-bold text-gray-900">Veteris AI Associate</h3>
+                                        <p className="text-xs text-gray-500">AI-powered clinical image analysis</p>
+                                    </div>
                                 </div>
-                                <button
-                                    onClick={() => setShowAIAssistModal(false)}
-                                    className="text-gray-400 hover:text-gray-600"
-                                >
-                                    ✕
-                                </button>
+                                <button onClick={() => { setShowAIAssistModal(false); setAiDiagnosisResult(null); setAiContextFile(null); setAiImagePreview(null); setAiSymptoms(''); setAiSelectedPatient(''); }} className="text-gray-400 hover:text-gray-600 text-xl font-bold">✕</button>
                             </div>
 
                             <div className="p-6">
-                                <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 mb-6">
-                                    <p className="text-sm text-blue-800">
-                                        <strong>Note:</strong> Used for preliminary analysis and suggestions. Always verify with your clinical judgment.
-                                    </p>
-                                </div>
+                                {!aiDiagnosisResult ? (
+                                    // ---- INPUT FORM ----
+                                    <>
+                                        <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 mb-6">
+                                            <p className="text-sm text-blue-800"><strong>Clinical AI Tool:</strong> Upload a skin/lesion image for AI analysis. Results are preliminary — always apply your own clinical judgment.</p>
+                                        </div>
 
-                                <div className="space-y-4 mb-6">
-                                    <div>
-                                        <label className="block text-sm font-bold text-gray-700 mb-2">Select Patient (Optional)</label>
-                                        <select className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500">
-                                            <option value="">Choose a patient...</option>
-                                            {appointments.map((apt, idx) => (
-                                                <option key={idx} value={apt.petOwner}>{apt.petOwner} - {apt.petName}</option>
+                                        <div className="space-y-5">
+                                            <div>
+                                                <label className="block text-sm font-bold text-gray-700 mb-2">Patient / Case Label</label>
+                                                <input
+                                                    type="text"
+                                                    value={aiSelectedPatient}
+                                                    onChange={e => setAiSelectedPatient(e.target.value)}
+                                                    placeholder="e.g. Bella (Golden Retriever) or Case #42"
+                                                    className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="block text-sm font-bold text-gray-700 mb-2">Clinical Observations / Symptoms</label>
+                                                <textarea
+                                                    value={aiSymptoms}
+                                                    onChange={e => setAiSymptoms(e.target.value)}
+                                                    className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                                                    rows="3"
+                                                    placeholder="Describe presentation: lesion type, duration, spread, scratching, etc."
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="block text-sm font-bold text-gray-700 mb-2">Upload Clinical Image *</label>
+                                                <div className="relative">
+                                                    <input type="file" id="ai-upload" className="hidden" accept=".jpg,.jpeg,.png" onChange={handleFileUpload} />
+                                                    <label htmlFor="ai-upload" className={`flex flex-col items-center justify-center w-full p-8 border-2 border-dashed rounded-xl cursor-pointer transition-all duration-200 ${aiContextFile ? 'border-orange-500 bg-orange-50' : 'border-gray-300 hover:border-orange-500 hover:bg-orange-50'}`}>
+                                                        {aiImagePreview ? (
+                                                            <img src={aiImagePreview} alt="preview" className="h-48 object-cover rounded-lg" />
+                                                        ) : (
+                                                            <div className="text-center">
+                                                                <p className="text-gray-500 font-medium">Click to upload JPG / PNG</p>
+                                                                <p className="text-xs text-gray-400 mt-1">Skin conditions, lesions, rashes</p>
+                                                            </div>
+                                                        )}
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            onClick={handleAnalyzeCase}
+                                            disabled={aiIsAnalyzing || !aiContextFile}
+                                            className="mt-6 w-full bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-3.5 rounded-xl transition-all flex items-center justify-center gap-2"
+                                        >
+                                            {aiIsAnalyzing ? (
+                                                <><span className="animate-spin inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full"></span> Analyzing...</>
+                                            ) : (
+                                                <><Sparkles size={18} /> Analyze Case</>
+                                            )}
+                                        </button>
+                                    </>
+                                ) : aiDiagnosisResult.isUncertain ? (
+                                    // ---- UNCERTAIN RESULT ----
+                                    <div className="text-center py-12">
+                                        <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                            <span className="text-3xl">⚠️</span>
+                                        </div>
+                                        <h3 className="text-xl font-bold text-gray-900 mb-2">Analysis Uncertain</h3>
+                                        <p className="text-gray-500 mb-6">The image quality or angle was insufficient for confident diagnosis. Try another image.</p>
+                                        <button onClick={() => { setAiDiagnosisResult(null); setAiContextFile(null); setAiImagePreview(null); }} className="bg-orange-500 text-white font-bold px-6 py-3 rounded-xl">Try Again</button>
+                                    </div>
+                                ) : (
+                                    // ---- RESULTS ----
+                                    <>
+                                        <div className="flex items-center justify-between mb-6">
+                                            <div>
+                                                <h4 className="text-2xl font-bold text-gray-900 capitalize">{aiDiagnosisResult.condition}</h4>
+                                                <p className="text-gray-500 text-sm">Analyzed on {aiDiagnosisResult.date} • Patient: {aiDiagnosisResult.patientLabel}</p>
+                                            </div>
+                                            <div className="text-right">
+                                                <span className={`px-3 py-1 rounded-lg text-sm font-bold text-white ${aiDiagnosisResult.confidenceLevel === 'High' ? 'bg-red-500' : 'bg-orange-500'}`}>{aiDiagnosisResult.confidenceLevel}</span>
+                                                <p className="text-sm font-bold text-gray-700 mt-1">{aiDiagnosisResult.confidence}</p>
+                                            </div>
+                                        </div>
+
+                                        {/* Tab Switcher */}
+                                        <div className="bg-gray-100 p-1 rounded-xl flex mb-5">
+                                            {['preview', 'treatment', 'precautions'].map(tab => (
+                                                <button key={tab} onClick={() => setAiResultTab(tab)} className={`flex-1 py-2 rounded-lg text-sm font-bold capitalize transition-all ${aiResultTab === tab ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>{tab}</button>
                                             ))}
-                                        </select>
-                                    </div>
+                                        </div>
 
-                                    <div>
-                                        <label className="block text-sm font-bold text-gray-700 mb-2">Symptoms / Clinical Signs</label>
-                                        <textarea
-                                            className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
-                                            rows="4"
-                                            placeholder="Describe symptoms, vital signs, and observations..."
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-sm font-bold text-gray-700 mb-2">Upload Image / Lab Report</label>
-                                        <div className="relative">
-                                            <input
-                                                type="file"
-                                                id="ai-upload"
-                                                className="hidden"
-                                                accept=".jpg,.jpeg,.png,.pdf"
-                                                onChange={handleFileUpload}
-                                            />
-                                            <label
-                                                htmlFor="ai-upload"
-                                                className={`flex flex-col items-center justify-center w-full p-8 border-2 border-dashed rounded-xl cursor-pointer transition-all duration-200 ${aiContextFile
-                                                    ? 'border-orange-500 bg-orange-50'
-                                                    : 'border-gray-300 hover:border-orange-500 hover:bg-orange-50'
-                                                    }`}
-                                            >
-                                                {aiContextFile ? (
-                                                    <div className="text-center">
-                                                        <FileText className="w-8 h-8 text-orange-600 mx-auto mb-2" />
-                                                        <p className="text-sm font-bold text-gray-900">{aiContextFile.name}</p>
-                                                        <p className="text-xs text-orange-600 mt-1">Click to change file</p>
-                                                    </div>
-                                                ) : (
-                                                    <div className="text-center">
-                                                        <p className="text-gray-500">Click to upload or drag and drop</p>
-                                                        <p className="text-xs text-gray-400 mt-1">Supports JPG, PNG, PDF</p>
+                                        {aiResultTab === 'preview' && (
+                                            <div className="space-y-4">
+                                                <img src={aiDiagnosisResult.image} alt="Analyzed" className="w-full h-56 object-cover rounded-xl" />
+                                                <div className="bg-orange-50 border-l-4 border-orange-500 p-4 rounded-r-xl">
+                                                    <p className="font-bold text-gray-900 mb-1">Overview</p>
+                                                    <p className="text-gray-700 text-sm">{aiDiagnosisResult.description}</p>
+                                                </div>
+                                                {aiDiagnosisResult.symptoms && (
+                                                    <div>
+                                                        <p className="font-bold text-gray-800 mb-2">Common Symptoms</p>
+                                                        <div className="grid grid-cols-2 gap-2">
+                                                            {aiDiagnosisResult.symptoms.map((s, i) => <div key={i} className="bg-gray-50 text-sm text-gray-700 px-3 py-2 rounded-lg flex gap-2 items-start"><span className="text-orange-400 mt-0.5">•</span>{s}</div>)}
+                                                        </div>
                                                     </div>
                                                 )}
-                                            </label>
-                                        </div>
-                                    </div>
-                                </div>
+                                            </div>
+                                        )}
 
-                                <div className="flex gap-3">
-                                    <button
-                                        onClick={() => {
-                                            alert("AI Analysis Started for: " + (aiContextFile ? aiContextFile.name : "Text only"));
-                                            setShowAIAssistModal(false);
-                                            setAiContextFile(null);
-                                        }}
-                                        className="flex-1 bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-bold py-3 rounded-xl transition-all duration-200 flex items-center justify-center gap-2"
-                                    >
-                                        <Sparkles size={18} />
-                                        Analyze Case
-                                    </button>
-                                </div>
+                                        {aiResultTab === 'treatment' && (
+                                            <div className="space-y-4">
+                                                {aiDiagnosisResult.treatment?.topical && (
+                                                    <div>
+                                                        <p className="font-bold text-gray-800 mb-2 uppercase text-xs tracking-wide">Topical Treatment</p>
+                                                        <ul className="space-y-2">{aiDiagnosisResult.treatment.topical.map((t, i) => <li key={i} className="flex gap-2 text-sm text-gray-700 bg-gray-50 px-3 py-2 rounded-lg"><CheckCircle size={14} className="text-green-500 mt-0.5 shrink-0" />{t}</li>)}</ul>
+                                                    </div>
+                                                )}
+                                                {aiDiagnosisResult.treatment?.systemic && (
+                                                    <div>
+                                                        <p className="font-bold text-gray-800 mb-2 uppercase text-xs tracking-wide">Systemic Medications</p>
+                                                        <div className="space-y-2">{aiDiagnosisResult.treatment.systemic.map((m, i) => (
+                                                            <div key={i} className="border border-gray-200 rounded-xl p-3">
+                                                                <p className="font-bold text-gray-900">{m.drug} <span className="text-xs text-gray-500 font-normal">({m.species})</span></p>
+                                                                <p className="text-sm text-blue-700">{m.dosage} — {m.schedule}</p>
+                                                                {m.notes && <p className="text-xs text-gray-400 mt-1">{m.notes}</p>}
+                                                            </div>
+                                                        ))}</div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        {aiResultTab === 'precautions' && (
+                                            <div className="bg-red-50 rounded-xl p-5 border border-red-100">
+                                                <p className="font-bold text-red-700 mb-3">⚠ Precautions & Hygiene</p>
+                                                {aiDiagnosisResult.precautions ? (
+                                                    <ul className="space-y-2">{aiDiagnosisResult.precautions.map((p, i) => <li key={i} className="text-sm text-red-800 flex gap-2"><span className="mt-1 w-1.5 h-1.5 rounded-full bg-red-400 shrink-0"></span>{p}</li>)}</ul>
+                                                ) : <p className="text-sm text-gray-500">No specific precautions listed.</p>}
+                                            </div>
+                                        )}
+
+                                        <div className="mt-6 flex gap-3">
+                                            <button
+                                                onClick={() => generateDiagnosisPDF(aiDiagnosisResult, { name: aiDiagnosisResult.patientLabel })}
+                                                className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2"
+                                            >
+                                                <DownloadIcon size={16} /> Download Report
+                                            </button>
+                                            <button
+                                                onClick={() => { setAiDiagnosisResult(null); setAiContextFile(null); setAiImagePreview(null); setAiSymptoms(''); setAiSelectedPatient(''); }}
+                                                className="px-5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-3 rounded-xl"
+                                            >
+                                                New Analysis
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         </div>
                     </div>
                 )}
 
-                {/* Consultation Requests and Appointments - Only show on Dashboard tab */}
+                {/* Consultation Requests and Upcoming Sessions - Only show on Dashboard tab */}
                 {activeTab === 'dashboard' && (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                         {/* Pending Consultation Requests */}
                         <div className="bg-white rounded-2xl border border-gray-100 p-6">
                             <div className="mb-4">
-                                <h2 className="text-lg font-bold text-gray-900">{t.vetDashboard?.pendingConsultationRequests || "Pending Consultation Requests"}</h2>
-                                <p className="text-sm text-gray-500">{t.vetDashboard?.reviewApprove || "Review and approve consultation requests"}</p>
+                                <h2 className="text-lg font-bold text-gray-900">Pending Consultation Requests</h2>
+                                <p className="text-sm text-gray-500">Review and accept or reject new requests</p>
                             </div>
                             <div className="space-y-4">
-                                {pendingRequests.length === 0 ? (
+                                {consultations.filter(c => c.status === 'pending').length === 0 ? (
                                     <div className="text-center py-8">
                                         <Clock className="w-12 h-12 text-gray-300 mx-auto mb-4" />
                                         <p className="text-gray-500">No pending requests</p>
                                     </div>
                                 ) : (
-                                    pendingRequests.map((request) => (
-                                        <div key={request.id} className="border border-gray-200 rounded-xl p-4 hover:border-orange-200 hover:shadow-md transition-all duration-200">
+                                    consultations.filter(c => c.status === 'pending').map((c) => (
+                                        <div key={c.id} className="border border-gray-200 rounded-xl p-4 hover:border-orange-200 hover:shadow-md transition-all duration-200">
                                             <div className="flex items-start gap-3 mb-3">
-                                                <div className="w-10 h-10 bg-gray-200 rounded-full flex items-center justify-center">
+                                                <div className="w-10 h-10 bg-gray-200 rounded-full flex items-center justify-center flex-shrink-0">
                                                     <User className="w-5 h-5 text-gray-600" />
                                                 </div>
                                                 <div className="flex-1">
                                                     <div className="flex items-start justify-between">
                                                         <div>
-                                                            <h3 className="font-bold text-gray-900">{request.patientName}</h3>
-                                                            <p className="text-sm text-gray-500">{request.petName} ({request.petType})</p>
-                                                            <p className="text-xs text-gray-400 mt-1">{request.date}</p>
+                                                            <h3 className="font-bold text-gray-900">{c.pet_owner_name}</h3>
+                                                            <p className="text-sm text-gray-500">
+                                                                {c.pet_name || 'No info'}
+                                                                {c.pet_type ? ` (${c.pet_type})` : ''}
+                                                            </p>
+                                                            <p className="text-xs text-gray-400 mt-1">
+                                                                {new Date(c.created_at).toLocaleDateString()}
+                                                            </p>
                                                         </div>
                                                         <div className="text-right">
-                                                            <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold ${request.type === 'video' ? 'bg-orange-100 text-orange-600' : 'bg-blue-100 text-blue-600'}`}>
-                                                                {request.type === 'video' ? (t.vetDashboard?.video || 'video') : (t.vetDashboard?.inPerson || 'in-person')}
-                                                            </span>
-                                                            <p className="font-bold text-gray-900 mt-1">{request.price}</p>
+                                                            <span className="inline-block px-2 py-1 rounded-full text-xs font-bold bg-yellow-100 text-yellow-700">⏳ Pending</span>
+                                                            <p className="font-bold text-gray-900 mt-1">PKR {c.total_amount}</p>
                                                         </div>
                                                     </div>
                                                 </div>
                                             </div>
-                                            <div className="mb-3">
-                                                <p className="text-sm text-gray-600">
-                                                    <span className="font-semibold">{t.vetDashboard?.condition || "Condition"}:</span> {request.condition}
-                                                </p>
-                                            </div>
+                                            {c.condition && (
+                                                <div className="mb-3">
+                                                    <p className="text-sm text-gray-600 bg-gray-50 rounded-lg px-3 py-2">
+                                                        <span className="font-semibold">Condition:</span> {c.condition}
+                                                    </p>
+                                                </div>
+                                            )}
+                                            {/* Images from pet owner */}
+                                            {(c.condition_image_1 || c.condition_image_2) && (
+                                                <div className="flex gap-2 mb-3">
+                                                    {[c.condition_image_1, c.condition_image_2].filter(Boolean).map((img, idx) => (
+                                                        <img key={idx} src={img} alt="Condition" className="w-20 h-20 rounded-xl object-cover border border-gray-200" />
+                                                    ))}
+                                                </div>
+                                            )}
                                             <div className="flex gap-2">
                                                 <button
-                                                    onClick={() => handleViewRequest(request)}
-                                                    className="px-4 py-2 bg-blue-50 text-blue-600 rounded-lg text-sm font-bold hover:bg-blue-100 transition-all duration-200"
-                                                >
-                                                    {t.vetDashboard?.viewDetails || "View Details"}
-                                                </button>
-                                                <button
-                                                    onClick={() => onAcceptAppointment && onAcceptAppointment(request.id)}
+                                                    onClick={async () => {
+                                                        try {
+                                                            await acceptConsultation(c.id);
+                                                            onConsultationsUpdated && onConsultationsUpdated();
+                                                        } catch(e) { alert('Error: ' + e.message); }
+                                                    }}
                                                     className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 transition-all duration-200"
                                                 >
-                                                    <CheckCircle size={16} />
-                                                    {t.vetDashboard?.accept || "Accept"}
+                                                    <CheckCircle size={16} /> Accept
                                                 </button>
                                                 <button
-                                                    onClick={() => onCancelAppointment && onCancelAppointment(request.id)}
-                                                    className="px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg text-sm font-bold hover:bg-gray-50 transition-all duration-200"
+                                                    onClick={async () => {
+                                                        try {
+                                                            await rejectConsultation(c.id);
+                                                            onConsultationsUpdated && onConsultationsUpdated();
+                                                        } catch(e) { alert('Error: ' + e.message); }
+                                                    }}
+                                                    className="px-4 py-2 bg-white border border-red-200 text-red-600 rounded-lg text-sm font-bold hover:bg-red-50 transition-all duration-200"
                                                 >
-                                                    {t.vetDashboard?.decline || "Decline"}
+                                                    Reject
                                                 </button>
                                             </div>
                                         </div>
@@ -717,61 +961,53 @@ const VetDashboard = ({
                             </div>
                         </div>
 
-                        {/* Upcoming Appointments */}
+                        {/* Upcoming Sessions (paid / confirmed / in_session) */}
                         <div className="bg-white rounded-2xl border border-gray-100 p-6">
                             <div className="mb-4">
-                                <h2 className="text-lg font-bold text-gray-900">{t.vetDashboard?.upcomingAppointments || "Upcoming Appointments"}</h2>
-                                <p className="text-sm text-gray-500">{t.vetDashboard?.yourConfirmed || "Your confirmed consultations"}</p>
+                                <h2 className="text-lg font-bold text-gray-900">Upcoming Sessions</h2>
+                                <p className="text-sm text-gray-500">Payment confirmed — ready to join</p>
                             </div>
                             <div className="space-y-4">
-                                {confirmedAppointments.length === 0 ? (
+                                {consultations.filter(c => c.status === 'paid' || c.status === 'in_session' || c.status === 'confirmed').length === 0 ? (
                                     <div className="text-center py-8">
                                         <Calendar className="w-12 h-12 text-gray-300 mx-auto mb-4" />
-                                        <p className="text-gray-500">{t.vetDashboard?.noAppointments || "No appointments scheduled"}</p>
+                                        <p className="text-gray-500">No sessions scheduled yet</p>
+                                        <p className="text-xs text-gray-400 mt-1">Sessions appear here after pet owner completes payment</p>
                                     </div>
                                 ) : (
-                                    confirmedAppointments.map((apt) => (
-                                        <div key={apt.id} className={`border rounded-xl p-4 hover:shadow-md transition-all duration-200 ${apt.isEmergency ? 'border-red-200 bg-red-50/30' : 'border-gray-200 hover:border-orange-200'}`}>
+                                    consultations.filter(c => c.status === 'paid' || c.status === 'in_session' || c.status === 'confirmed').map((c) => (
+                                        <div key={c.id} className={`border rounded-xl p-4 hover:shadow-md transition-all duration-200 border-green-200 bg-green-50/20`}>
                                             <div className="flex items-start gap-3">
-                                                <div className={`w-10 h-10 rounded-full flex items-center justify-center ${apt.isEmergency ? 'bg-red-100' : 'bg-gray-200'}`}>
-                                                    <User className={`w-5 h-5 ${apt.isEmergency ? 'text-red-600' : 'text-gray-600'}`} />
+                                                <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center">
+                                                    <User className="w-5 h-5 text-green-600" />
                                                 </div>
                                                 <div className="flex-1">
                                                     <div className="flex items-start justify-between">
                                                         <div>
-                                                            <h3 className="font-bold text-gray-900">{apt.patientName}</h3>
-                                                            <p className="text-sm text-gray-500">{t.vetDashboard?.pet || "Pet"}: {apt.petName} ({apt.petType})</p>
-                                                            <p className="text-xs text-gray-400 mt-1">{apt.date}</p>
-                                                            {apt.condition && (
-                                                                <p className="text-xs text-gray-500 mt-1"><span className="font-semibold">Condition:</span> {apt.condition}</p>
-                                                            )}
+                                                            <h3 className="font-bold text-gray-900">{c.pet_owner_name}</h3>
+                                                            <p className="text-sm text-gray-500">
+                                                                {c.pet_name || 'Pet'}{c.pet_type ? ` (${c.pet_type})` : ''}
+                                                            </p>
+                                                            <p className="text-xs text-gray-400 mt-1">{new Date(c.created_at).toLocaleDateString()}</p>
                                                         </div>
                                                         <div className="text-right">
-                                                            <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold ${apt.isEmergency ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-600'}`}>
-                                                                {apt.isEmergency ? '🚨 Emergency' : (t.confirmed || "confirmed")}
+                                                            <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold ${
+                                                                c.status === 'in_session' ? 'bg-purple-100 text-purple-600' : 'bg-green-100 text-green-600'
+                                                            }`}>
+                                                                {c.status === 'in_session' ? '🎥 In Session' : '✅ Ready'}
                                                             </span>
-                                                            <p className="font-bold text-gray-900 mt-1 text-sm">{apt.price}</p>
+                                                            <p className="font-bold text-gray-900 mt-1 text-sm">PKR {c.total_amount}</p>
                                                         </div>
                                                     </div>
-                                                    <div className="grid grid-cols-3 gap-2 mt-3">
+                                                    {c.condition && (
+                                                        <p className="text-xs text-gray-500 mt-1"><span className="font-semibold">Condition:</span> {c.condition}</p>
+                                                    )}
+                                                    <div className="mt-3">
                                                         <button
-                                                            onClick={() => onJoinCall && onJoinCall(apt)}
-                                                            className={`flex items-center justify-center gap-2 px-3 py-2 text-white rounded-lg text-sm font-bold transition-all duration-200 ${apt.isEmergency ? 'bg-red-500 hover:bg-red-600 animate-pulse' : 'bg-orange-500 hover:bg-orange-600'}`}
+                                                            onClick={() => onJoinCall && onJoinCall({ id: c.appointment_id, vetName: c.vet_name, petName: c.pet_name, status: 'confirmed', consultation_id: c.id })}
+                                                            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 transition-all"
                                                         >
-                                                            <Video size={16} />
-                                                            {apt.isEmergency ? 'Join Now!' : (t.vetDashboard?.join || "Join")}
-                                                        </button>
-                                                        <button
-                                                            onClick={() => handleReschedule(apt)}
-                                                            className="px-3 py-2 bg-blue-50 text-blue-600 rounded-lg text-sm font-bold hover:bg-blue-100 transition-all duration-200"
-                                                        >
-                                                            Reschedule
-                                                        </button>
-                                                        <button
-                                                            onClick={() => handleCancelConfirmed(apt.id)}
-                                                            className="px-3 py-2 bg-red-50 text-red-600 rounded-lg text-sm font-bold hover:bg-red-100 transition-all duration-200"
-                                                        >
-                                                            Cancel
+                                                            <Video size={16} /> Join Session
                                                         </button>
                                                     </div>
                                                 </div>
@@ -1045,22 +1281,22 @@ const VetDashboard = ({
                             <div className="flex items-center justify-between mb-6">
                                 <div>
                                     <h2 className="text-xl font-bold text-gray-900">Past Consultation History</h2>
-                                    <p className="text-sm text-gray-500 mt-1">View and download records from your previous consultations</p>
+                                    <p className="text-sm text-gray-500 mt-1">View and download records from your completed consultations</p>
                                 </div>
                                 <div className="bg-orange-50 border border-orange-100 px-5 py-3 rounded-xl text-center">
-                                    <p className="text-2xl font-bold text-orange-600">{appointments.length}</p>
-                                    <p className="text-xs text-gray-500">Total</p>
+                                    <p className="text-2xl font-bold text-orange-600">{appointments.filter(a => a.status === 'completed').length}</p>
+                                    <p className="text-xs text-gray-500">Completed</p>
                                 </div>
                             </div>
                             <div className="space-y-4">
-                                {appointments.length === 0 ? (
+                                {consultations.filter(c => c.status === 'completed').length === 0 ? (
                                     <div className="text-center py-12">
                                         <FileText className="w-12 h-12 text-gray-300 mx-auto mb-4" />
-                                        <p className="text-gray-500">No consultation history yet</p>
-                                        <p className="text-sm text-gray-400 mt-1">Completed consultations will appear here</p>
+                                        <p className="text-gray-500">No completed consultations yet</p>
+                                        <p className="text-sm text-gray-400 mt-1">Completed calls will appear here</p>
                                     </div>
                                 ) : (
-                                    appointments.map((apt, index) => (
+                                    consultations.filter(c => c.status === 'completed').map((c, index) => (
                                         <div key={index} className="border border-gray-200 rounded-xl p-5 hover:border-orange-200 hover:shadow-md transition-all duration-200">
                                             <div className="flex items-start justify-between gap-4">
                                                 <div className="flex items-start gap-4 flex-1">
@@ -1068,65 +1304,58 @@ const VetDashboard = ({
                                                         <User className="w-6 h-6 text-orange-600" />
                                                     </div>
                                                     <div>
-                                                        <h3 className="font-bold text-gray-900">{apt.petOwner || 'Unknown Patient'}</h3>
-                                                        <p className="text-sm text-gray-500">Pet: {apt.petName || 'N/A'} ({apt.petType || 'Unknown'})</p>
+                                                        <h3 className="font-bold text-gray-900">{c.pet_owner_name}</h3>
+                                                        <p className="text-sm text-gray-500">Pet: {c.pet_name || 'N/A'} ({c.pet_type || 'Unknown'})</p>
                                                         <p className="text-xs text-gray-400 mt-1 flex items-center gap-1">
-                                                            <Calendar size={11} />{apt.date}
+                                                            <Calendar size={11} />{new Date(c.created_at).toLocaleDateString()}
                                                         </p>
-                                                        {apt.condition && (
+                                                        {c.condition && (
                                                             <p className="text-sm text-gray-600 mt-2 bg-gray-50 px-3 py-1.5 rounded-lg inline-block">
-                                                                <span className="font-semibold">Condition:</span> {apt.condition}
+                                                                <span className="font-semibold">Condition:</span> {c.condition}
                                                             </p>
                                                         )}
                                                     </div>
                                                 </div>
                                                 <div className="text-right flex flex-col items-end gap-2 flex-shrink-0">
-                                                    <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold ${apt.status === 'confirmed' ? 'bg-green-100 text-green-600' : 'bg-orange-100 text-orange-600'}`}>
-                                                        {apt.status === 'confirmed' ? '✓ Completed' : '⏳ Pending'}
+                                                    <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-green-100 text-green-600">
+                                                        ✓ Completed
                                                     </span>
-                                                    <p className="font-bold text-gray-900">{apt.price}</p>
-                                                    <p className="text-xs text-gray-500">{apt.type}</p>
-                                                    {apt.status === 'confirmed' && (
-                                                        <button
-                                                            onClick={() => {
-                                                                const lines = [
-                                                                    'PRESCRIPTION / CONSULTATION RECORD',
-                                                                    '═══════════════════════════════════',
-                                                                    `Platform : SkinIntel AI`,
-                                                                    `Vet      : ${userName}`,
-                                                                    `Date     : ${apt.date}`,
-                                                                    '',
-                                                                    'PATIENT DETAILS',
-                                                                    '────────────────',
-                                                                    `Owner    : ${apt.petOwner || 'N/A'}`,
-                                                                    `Pet Name : ${apt.petName || 'N/A'}`,
-                                                                    `Pet Type : ${apt.petType || 'N/A'}`,
-                                                                    '',
-                                                                    'CLINICAL NOTES',
-                                                                    '───────────────',
-                                                                    `Condition: ${apt.condition || 'N/A'}`,
-                                                                    `Type     : ${apt.type || 'Video Call'}`,
-                                                                    `Fee      : ${apt.price || 'N/A'}`,
-                                                                    '',
-                                                                    'This is a system-generated consultation record.',
-                                                                    'Refer to your clinical notes for full prescription details.',
-                                                                ];
-                                                                const blob = new Blob([lines.join('\n')], { type: 'text/plain' });
-                                                                const url = URL.createObjectURL(blob);
-                                                                const a = document.createElement('a');
-                                                                a.href = url;
-                                                                a.download = `Rx_${(apt.petOwner || 'patient').replace(/\s+/g, '_')}_${(apt.date || 'date').replace(/\s+/g, '_')}.txt`;
-                                                                document.body.appendChild(a);
-                                                                a.click();
-                                                                document.body.removeChild(a);
-                                                                URL.revokeObjectURL(url);
-                                                            }}
-                                                            className="flex items-center gap-1.5 px-3 py-2 bg-blue-50 text-blue-600 rounded-lg text-xs font-bold hover:bg-blue-100 transition-all duration-200 border border-blue-100"
-                                                        >
-                                                            <DownloadIcon size={13} />
-                                                            Download Rx
-                                                        </button>
-                                                    )}
+                                                    <p className="font-bold text-gray-900">PKR {c.total_amount}</p>
+                                                    <button
+                                                        onClick={() => {
+                                                            const lines = [
+                                                                'PRESCRIPTION / CONSULTATION RECORD',
+                                                                '═══════════════════════════════════',
+                                                                `Platform : SkinIntel AI`,
+                                                                `Vet      : ${userName}`,
+                                                                `Date     : ${new Date(c.created_at).toLocaleDateString()}`,
+                                                                '',
+                                                                'PATIENT DETAILS',
+                                                                '────────────────',
+                                                                `Owner    : ${c.pet_owner_name}`,
+                                                                `Pet Name : ${c.pet_name || 'N/A'}`,
+                                                                `Pet Type : ${c.pet_type || 'N/A'}`,
+                                                                '',
+                                                                'CLINICAL NOTES',
+                                                                '───────────────',
+                                                                `Condition: ${c.condition || 'N/A'}`,
+                                                                `Fee      : PKR ${c.total_amount}`,
+                                                                '',
+                                                                'This is a system-generated consultation record.',
+                                                            ];
+                                                            const blob = new Blob([lines.join('\n')], { type: 'text/plain' });
+                                                            const url = URL.createObjectURL(blob);
+                                                            const a = document.createElement('a');
+                                                            a.href = url;
+                                                            a.download = `Rx_${(c.pet_owner_name || 'patient').replace(/\s+/g, '_')}_${new Date(c.created_at).toISOString().split('T')[0]}.txt`;
+                                                            a.click();
+                                                            URL.revokeObjectURL(url);
+                                                        }}
+                                                        className="flex items-center gap-1.5 px-3 py-2 bg-blue-50 text-blue-600 rounded-lg text-xs font-bold hover:bg-blue-100 transition-all duration-200 border border-blue-100"
+                                                    >
+                                                        <Download size={13} />
+                                                        Download Rx
+                                                    </button>
                                                 </div>
                                             </div>
                                         </div>
@@ -1137,32 +1366,127 @@ const VetDashboard = ({
                     </div>
                 )}
 
+                {/* Messages Tab Content */}
+                {activeTab === 'messages' && (
+                    <div className="bg-white rounded-2xl border border-gray-100 p-8 text-center">
+                        <MessageCircle className="w-16 h-16 text-gray-300 mx-auto mb-4" />
+                        <h2 className="text-xl font-bold text-gray-900 mb-2">Messaging Coming Soon</h2>
+                        <p className="text-gray-500">Direct messaging with patients will be available in the next update.</p>
+                    </div>
+                )}
 
+                {/* History Tab */}
+                {activeTab === 'history' && (
+                    <MedicalHistory 
+                        onBack={() => setActiveTab('dashboard')} 
+                        language={language}
+                        appointments={consultations.filter(c => c.status === 'completed').map(c => ({
+                            id: c.id,
+                            status: c.status,
+                            petName: c.pet_name,
+                            vetName: c.vet_name,
+                            petOwner: c.pet_owner_name,
+                            date: new Date(c.created_at).toLocaleDateString(),
+                            price: `PKR ${c.total_amount}`,
+                            condition: c.condition,
+                            type: 'Video Consultation'
+                        }))}
+                    />
+                )}
 
                 {/* Profile Tab Content */}
                 {activeTab === 'profile' && (
                     <div className="bg-white rounded-2xl border border-gray-100 p-6">
                         <div className="flex items-center justify-between mb-6">
                             <h2 className="text-xl font-bold text-gray-900">Profile Settings</h2>
-                            {!isEditingProfile && (
+                            <div className="flex gap-4 items-center">
                                 <button
-                                    onClick={() => setIsEditingProfile(true)}
-                                    className="text-orange-500 font-bold hover:text-orange-600"
+                                    onClick={() => setShowPasswordModal(true)}
+                                    className="text-gray-600 font-bold hover:text-gray-800 flex items-center gap-2 text-sm bg-gray-100 px-4 py-2 rounded-lg"
                                 >
-                                    Edit Profile
+                                    <Lock size={16} />
+                                    Change Password
                                 </button>
-                            )}
+                                {!isEditingProfile && (
+                                    <button
+                                        onClick={() => setIsEditingProfile(true)}
+                                        className="text-orange-500 font-bold hover:text-orange-600 px-4 py-2"
+                                    >
+                                        Edit Profile
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Availability Status Card */}
+                        <div className="bg-orange-50/50 rounded-2xl p-5 border border-orange-100 mb-8 flex items-center justify-between animate-in fade-in slide-in-from-top-2 duration-300">
+                            <div className="flex items-center gap-4">
+                                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-all duration-300 ${profileData.isAvailable ? 'bg-green-100 text-green-600' : 'bg-gray-100 text-gray-400'}`}>
+                                    <CheckCircle size={24} />
+                                </div>
+                                <div>
+                                    <h3 className="font-bold text-gray-900">Your Visibility</h3>
+                                    <p className="text-sm text-gray-500">{profileData.isAvailable ? 'Clients can see and book you' : 'Hidden from client searches'}</p>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                                <span className={`text-sm font-bold transition-colors ${profileData.isAvailable ? 'text-green-600' : 'text-gray-400'}`}>
+                                    {profileData.isAvailable ? 'Available' : 'Currently Hidden'}
+                                </span>
+                                <button
+                                    onClick={() => {
+                                        const newVal = !profileData.isAvailable;
+                                        setProfileData(prev => ({ ...prev, isAvailable: newVal }));
+                                        updateVetProfile({ is_available: newVal })
+                                            .catch(err => console.error("Failed to update availability", err));
+                                    }}
+                                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ring-offset-2 focus:ring-2 focus:ring-orange-500 ${profileData.isAvailable ? 'bg-green-500' : 'bg-gray-300'}`}
+                                >
+                                    <span
+                                        className={`${profileData.isAvailable ? 'translate-x-6' : 'translate-x-1'
+                                            } inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200`}
+                                    />
+                                </button>
+                            </div>
                         </div>
 
                         <div className="max-w-3xl">
                             <div className="flex items-center gap-6 mb-8">
-                                <div className="w-24 h-24 bg-orange-100 rounded-full flex items-center justify-center relative group">
-                                    <User className="w-12 h-12 text-orange-600" />
-                                    {isEditingProfile && (
-                                        <div className="absolute inset-0 bg-black/50 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 cursor-pointer transition-all duration-200">
-                                            <span className="text-white text-xs font-bold">Change</span>
+                                <div className="w-24 h-24 rounded-full relative group overflow-hidden border-2 border-orange-200">
+                                    {profileImagePreview ? (
+                                        <img
+                                            src={profileImagePreview}
+                                            alt="Profile"
+                                            className="w-full h-full object-cover"
+                                        />
+                                    ) : (
+                                        <div className="w-full h-full bg-orange-100 flex items-center justify-center">
+                                            <User className="w-12 h-12 text-orange-600" />
                                         </div>
                                     )}
+                                    {isEditingProfile && (
+                                        <button
+                                            type="button"
+                                            onClick={() => profileImageInputRef.current?.click()}
+                                            className="absolute inset-0 bg-black/50 rounded-full flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 cursor-pointer transition-all duration-200"
+                                        >
+                                            <Camera size={16} className="text-white mb-1" />
+                                            <span className="text-white text-[10px] font-bold">Change</span>
+                                        </button>
+                                    )}
+                                    <input
+                                        ref={profileImageInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                            const file = e.target.files[0];
+                                            if (file) {
+                                                setProfileImageFile(file);
+                                                setProfileImagePreview(URL.createObjectURL(file));
+                                            }
+                                        }}
+                                    />
                                 </div>
                                 <div>
                                     {isEditingProfile ? (
@@ -1221,16 +1545,78 @@ const VetDashboard = ({
                                 </div>
                                 <div>
                                     <label className="block text-sm font-bold text-gray-700 mb-2">Specialization</label>
-                                    <input
-                                        type="text"
-                                        value={profileData.specialization}
-                                        onChange={(e) => handleProfileChange('specialization', e.target.value)}
-                                        disabled={!isEditingProfile}
-                                        className={`w-full px-4 py-3 border rounded-xl transition-all duration-200 ${isEditingProfile
-                                            ? 'border-gray-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20'
-                                            : 'border-gray-100 bg-gray-50 text-gray-500'
-                                            }`}
-                                    />
+                                    <div className="relative">
+                                        <button
+                                            type="button"
+                                            onClick={() => isEditingProfile && setShowSpecialtyDropdown(!showSpecialtyDropdown)}
+                                            disabled={!isEditingProfile}
+                                            className={`w-full flex items-center justify-between px-4 py-3 border rounded-xl transition-all duration-200 text-left ${isEditingProfile
+                                                ? 'border-gray-300 bg-white focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500'
+                                                : 'border-gray-100 bg-gray-50 text-gray-500'
+                                                }`}
+                                        >
+                                            <div className="flex flex-wrap gap-1 items-center overflow-hidden">
+                                                <Stethoscope className="h-5 w-5 text-gray-400 mr-2 flex-shrink-0" />
+                                                {!profileData.specialization ? (
+                                                    <span className="text-gray-400">Select Specialties</span>
+                                                ) : (
+                                                    profileData.specialization.split(',').map(s => s.trim()).filter(s => s).map(spec => (
+                                                        <span key={spec} className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${isEditingProfile ? 'bg-orange-100 text-orange-700' : 'bg-gray-200 text-gray-600'}`}>
+                                                            {spec}
+                                                            {isEditingProfile && (
+                                                                <X 
+                                                                    size={10} 
+                                                                    className="cursor-pointer hover:text-orange-900" 
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        const currentSpecs = profileData.specialization.split(',').map(s => s.trim()).filter(s => s);
+                                                                        handleProfileChange('specialization', currentSpecs.filter(s => s !== spec).join(', '));
+                                                                    }}
+                                                                />
+                                                            )}
+                                                        </span>
+                                                    ))
+                                                )}
+                                            </div>
+                                            {isEditingProfile && (
+                                                <ChevronDown size={20} className={`text-gray-400 transition-transform ${showSpecialtyDropdown ? 'rotate-180' : ''}`} />
+                                            )}
+                                        </button>
+
+                                        {isEditingProfile && showSpecialtyDropdown && (
+                                            <div className="absolute z-20 w-full mt-2 bg-white border border-gray-100 rounded-2xl shadow-2xl max-h-60 overflow-y-auto animate-in fade-in slide-in-from-top-2 duration-200 no-scrollbar">
+                                                <div className="p-2 space-y-1">
+                                                    {VET_SPECIALTIES.map((spec) => {
+                                                        const currentSpecs = profileData.specialization ? profileData.specialization.split(',').map(s => s.trim()).filter(s => s) : [];
+                                                        const isSelected = currentSpecs.includes(spec);
+                                                        return (
+                                                            <button
+                                                                key={spec}
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    let newSpecs;
+                                                                    if (isSelected) {
+                                                                        newSpecs = currentSpecs.filter(s => s !== spec);
+                                                                    } else {
+                                                                        newSpecs = [...currentSpecs, spec];
+                                                                    }
+                                                                    handleProfileChange('specialization', newSpecs.join(', '));
+                                                                }}
+                                                                className={`w-full text-left px-4 py-2.5 rounded-xl text-sm font-medium transition-all flex items-center justify-between ${
+                                                                    isSelected 
+                                                                        ? 'bg-orange-50 text-orange-600' 
+                                                                        : 'text-gray-600 hover:bg-gray-50'
+                                                                }`}
+                                                            >
+                                                                {spec}
+                                                                {isSelected && <Check size={16} />}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                                 <div>
                                     <label className="block text-sm font-bold text-gray-700 mb-2">Experience</label>
@@ -1259,17 +1645,48 @@ const VetDashboard = ({
                                     />
                                 </div>
                                 <div className="md:col-span-2">
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">Clinic Address</label>
-                                    <textarea
-                                        value={profileData.address}
-                                        onChange={(e) => handleProfileChange('address', e.target.value)}
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">Profile Headline (Catchy Title)</label>
+                                    <input
+                                        type="text"
+                                        placeholder='e.g. Expert Small Animal Dermatologist with 8 Years Experience'
+                                        value={profileData.headline}
+                                        onChange={(e) => handleProfileChange('headline', e.target.value)}
                                         disabled={!isEditingProfile}
-                                        rows="2"
                                         className={`w-full px-4 py-3 border rounded-xl transition-all duration-200 ${isEditingProfile
                                             ? 'border-gray-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20'
                                             : 'border-gray-100 bg-gray-50 text-gray-500'
                                             }`}
                                     />
+                                </div>
+                                <div className="md:col-span-2">
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">Professional Bio</label>
+                                    <textarea
+                                        placeholder='Tell patients about your background, approach, and specializations...'
+                                        value={profileData.bio}
+                                        onChange={(e) => handleProfileChange('bio', e.target.value)}
+                                        disabled={!isEditingProfile}
+                                        rows="5"
+                                        className={`w-full px-4 py-3 border rounded-xl transition-all duration-200 ${isEditingProfile
+                                            ? 'border-gray-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20'
+                                            : 'border-gray-100 bg-gray-50 text-gray-500'
+                                            }`}
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">Consultation Fee (PKR)</label>
+                                    <div className="relative">
+                                        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 font-bold">PKR</div>
+                                        <input
+                                            type="number"
+                                            value={profileData.consultationFee}
+                                            onChange={(e) => handleProfileChange('consultationFee', e.target.value)}
+                                            disabled={!isEditingProfile}
+                                            className={`w-full pl-14 pr-4 py-3 border rounded-xl transition-all duration-200 ${isEditingProfile
+                                                ? 'border-gray-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20'
+                                                : 'border-gray-100 bg-gray-50 text-gray-500'
+                                                }`}
+                                        />
+                                    </div>
                                 </div>
                             </div>
 
@@ -1290,57 +1707,7 @@ const VetDashboard = ({
                                 </div>
                             )}
 
-                            <div className="mt-8 border-t border-gray-100 pt-8">
-                                <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-                                    <Lock size={18} className="text-orange-500" />
-                                    Security Settings
-                                </h3>
-                                <form onSubmit={handlePasswordChange} className="bg-gray-50 p-6 rounded-xl space-y-4">
-                                    <div>
-                                        <label className="block text-sm font-bold text-gray-700 mb-2">Current Password</label>
-                                        <input
-                                            type="password"
-                                            required
-                                            value={passwordData.currentPassword}
-                                            onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
-                                            className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
-                                            placeholder="Enter current password"
-                                        />
-                                    </div>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        <div>
-                                            <label className="block text-sm font-bold text-gray-700 mb-2">New Password</label>
-                                            <input
-                                                type="password"
-                                                required
-                                                value={passwordData.newPassword}
-                                                onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
-                                                className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
-                                                placeholder="Enter new password"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="block text-sm font-bold text-gray-700 mb-2">Confirm New Password</label>
-                                            <input
-                                                type="password"
-                                                required
-                                                value={passwordData.confirmPassword}
-                                                onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
-                                                className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
-                                                placeholder="Confirm new password"
-                                            />
-                                        </div>
-                                    </div>
-                                    <div className="flex justify-end">
-                                        <button
-                                            type="submit"
-                                            className="px-6 py-2 bg-gray-900 text-white font-bold rounded-lg hover:bg-black transition-colors"
-                                        >
-                                            Update Password
-                                        </button>
-                                    </div>
-                                </form>
-                            </div>
+
 
                             <div className="mt-8 border-t border-gray-100 pt-8">
                                 <h3 className="text-lg font-bold text-red-600 mb-4 flex items-center gap-2">
@@ -1380,68 +1747,215 @@ const VetDashboard = ({
                                 <h2 className="text-xl font-bold text-gray-900">Patient Reviews</h2>
                                 <div className="flex items-center gap-2 bg-orange-50 px-3 py-1 rounded-full">
                                     <Star size={16} className="text-orange-500 fill-orange-500" />
-                                    <span className="font-bold text-orange-700">4.8</span>
-                                    <span className="text-sm text-gray-500">(24 reviews)</span>
+                                    <span className="font-bold text-orange-700">{reviewsAvg.toFixed(1)}</span>
+                                    <span className="text-sm text-gray-500">
+                                        ({reviewsCount === 0 ? 'No reviews yet' : `${reviewsCount} review${reviewsCount !== 1 ? 's' : ''}`})
+                                    </span>
                                 </div>
                             </div>
 
                             <div className="space-y-6">
-                                {reviews.map((review) => (
-                                    <div key={review.id} className="border-b border-gray-100 pb-6 last:border-0">
-                                        <div className="flex justify-between items-start mb-2">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-500">
-                                                    {review.author.charAt(0)}
-                                                </div>
-                                                <div>
-                                                    <p className="font-bold text-gray-900">{review.author}</p>
-                                                    <p className="text-xs text-gray-400">{review.date}</p>
-                                                </div>
-                                            </div>
-                                            <div className="flex">
-                                                {[...Array(5)].map((_, i) => (
-                                                    <Star
-                                                        key={i}
-                                                        size={16}
-                                                        className={`${i < review.rating ? 'text-orange-400 fill-orange-400' : 'text-gray-200'}`}
-                                                    />
-                                                ))}
-                                            </div>
-                                        </div>
-                                        <p className="text-gray-600 mb-4 ml-12 italic">"{review.text}"</p>
-
-                                        <div className="ml-12">
-                                            {review.reply ? (
-                                                <div className="bg-gray-50 p-4 rounded-xl border-l-4 border-orange-500">
-                                                    <p className="text-xs font-bold text-gray-900 mb-1">Your Reply:</p>
-                                                    <p className="text-sm text-gray-600">{review.reply}</p>
-                                                </div>
-                                            ) : (
-                                                <div className="flex gap-2">
-                                                    <input
-                                                        type="text"
-                                                        value={replyText[review.id] || ''}
-                                                        onChange={(e) => handleReplyChange(review.id, e.target.value)}
-                                                        placeholder="Write a reply..."
-                                                        className="flex-1 px-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-orange-500"
-                                                    />
-                                                    <button
-                                                        onClick={() => submitReply(review.id)}
-                                                        disabled={!replyText[review.id]}
-                                                        className="px-4 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
-                                                    >
-                                                        <MessageCircle size={16} />
-                                                    </button>
-                                                </div>
-                                            )}
-                                        </div>
+                                {reviewsLoading ? (
+                                    <div className="py-8 flex justify-center">
+                                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
                                     </div>
-                                ))}
+                                ) : reviews.length === 0 ? (
+                                    <div className="text-center py-12">
+                                        <Star className="w-12 h-12 text-gray-200 mx-auto mb-3" />
+                                        <p className="text-gray-500 font-medium">No reviews yet</p>
+                                        <p className="text-sm text-gray-400 mt-1">Reviews from pet owners will appear here after completed consultations.</p>
+                                    </div>
+                                ) : (
+                                    reviews.map((review) => (
+                                        <div key={review.id} className="border-b border-gray-100 pb-6 last:border-0">
+                                            <div className="flex justify-between items-start mb-2">
+                                                <div className="flex items-center gap-3">
+                                                    <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center font-bold text-orange-600">
+                                                        {(review.reviewer_name || review.reviewer_email || 'A').charAt(0).toUpperCase()}
+                                                    </div>
+                                                    <div>
+                                                        <p className="font-bold text-gray-900">{review.reviewer_name || review.reviewer_email}</p>
+                                                        <p className="text-xs text-gray-400">{review.created_at}</p>
+                                                    </div>
+                                                </div>
+                                                <div className="flex">
+                                                    {[...Array(5)].map((_, i) => (
+                                                        <Star
+                                                            key={i}
+                                                            size={16}
+                                                            className={`${i < review.rating ? 'text-orange-400 fill-orange-400' : 'text-gray-200'}`}
+                                                        />
+                                                    ))}
+                                                </div>
+                                            </div>
+                                            {review.comment && (
+                                                <p className="text-gray-600 mb-4 ml-12 italic">"{review.comment}"</p>
+                                            )}
+                                            <div className="ml-12">
+                                                {review.reply ? (
+                                                    <div className="bg-gray-50 p-4 rounded-xl border-l-4 border-orange-500">
+                                                        <p className="text-xs font-bold text-gray-900 mb-1">Your Reply:</p>
+                                                        <p className="text-sm text-gray-600">{review.reply}</p>
+                                                    </div>
+                                                ) : (
+                                                    <div className="flex gap-2">
+                                                        <input
+                                                            type="text"
+                                                            value={replyText[review.id] || ''}
+                                                            onChange={(e) => handleReplyChange(review.id, e.target.value)}
+                                                            placeholder="Write a reply..."
+                                                            className="flex-1 px-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-orange-500"
+                                                        />
+                                                        <button
+                                                            onClick={() => submitReply(review.id)}
+                                                            disabled={!replyText[review.id]}
+                                                            className="px-4 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
+                                                        >
+                                                            <MessageCircle size={16} />
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
                             </div>
                         </div>
                     )
                 }
+
+                {/* History Tab - AI Consultation History */}
+                {activeTab === 'history' && (
+                    <div className="space-y-6">
+                        <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                            <div className="flex items-center justify-between mb-6">
+                                <div>
+                                    <h2 className="text-xl font-bold text-gray-900">AI Consultation History</h2>
+                                    <p className="text-sm text-gray-500 mt-1">All AI-assisted case analyses you have performed</p>
+                                </div>
+                                <button
+                                    onClick={() => setShowAIAssistModal(true)}
+                                    className="flex items-center gap-2 px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold text-sm transition-colors"
+                                >
+                                    <Sparkles size={16} /> New Analysis
+                                </button>
+                            </div>
+
+                            {aiDiagnosisHistory.length === 0 ? (
+                                <div className="text-center py-16">
+                                    <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                        <Sparkles className="w-8 h-8 text-orange-400" />
+                                    </div>
+                                    <h3 className="text-lg font-bold text-gray-700 mb-2">No AI Analyses Yet</h3>
+                                    <p className="text-gray-500 text-sm">Use the AI Assist button to analyze clinical images. Results will appear here.</p>
+                                </div>
+                            ) : (
+                                <div className="space-y-4">
+                                    {aiDiagnosisHistory.map((d) => (
+                                        <div key={d.id} className="border border-gray-200 rounded-2xl p-5 hover:border-orange-200 hover:shadow-md transition-all">
+                                            <div className="flex items-start gap-4">
+                                                {d.image && (
+                                                    <img src={d.image} alt="Case" className="w-20 h-20 rounded-xl object-cover shrink-0" />
+                                                )}
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="flex items-start justify-between gap-2 mb-1">
+                                                        <h3 className="text-lg font-bold text-gray-900 capitalize">{d.condition}</h3>
+                                                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold text-white shrink-0 ${d.confidenceLevel === 'High' ? 'bg-red-500' : 'bg-orange-500'}`}>
+                                                            {d.confidenceLevel}
+                                                        </span>
+                                                    </div>
+                                                    <p className="text-sm text-gray-500 mb-1">{d.date} • Patient: {d.petName || 'Unknown'}</p>
+                                                    <p className="text-sm text-gray-600 line-clamp-2">{d.treatment}</p>
+                                                </div>
+                                            </div>
+                                            <div className="mt-4 flex items-center gap-3">
+                                                <span className="text-sm font-medium text-gray-700 bg-gray-100 px-3 py-1 rounded-lg">
+                                                    Confidence: {d.confidence}
+                                                </span>
+                                                <button
+                                                    onClick={() => generateDiagnosisPDF(d, { name: d.petName })}
+                                                    className="flex items-center gap-1.5 px-3 py-1 bg-orange-50 hover:bg-orange-100 text-orange-600 rounded-lg text-sm font-bold transition-colors"
+                                                >
+                                                    <DownloadIcon size={14} /> Download Report
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
             </div >
+
+            {/* Change Password Modal */}
+            {showPasswordModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
+                        <div className="p-6 border-b border-gray-100 flex justify-between items-center">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center">
+                                    <Lock className="w-5 h-5 text-orange-600" />
+                                </div>
+                                <h3 className="text-lg font-bold text-gray-900">Change Password</h3>
+                            </div>
+                            <button onClick={() => setShowPasswordModal(false)} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
+                        </div>
+                        <form onSubmit={handlePasswordChange}>
+                            <div className="p-6 space-y-4">
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">Current Password</label>
+                                    <input
+                                        type="password"
+                                        required
+                                        value={passwordData.currentPassword}
+                                        onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                                        placeholder="Enter current password"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">New Password</label>
+                                    <input
+                                        type="password"
+                                        required
+                                        value={passwordData.newPassword}
+                                        onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                                        placeholder="Enter new password"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">Confirm New Password</label>
+                                    <input
+                                        type="password"
+                                        required
+                                        value={passwordData.confirmPassword}
+                                        onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                                        placeholder="Confirm new password"
+                                    />
+                                </div>
+                            </div>
+                            <div className="p-6 border-t border-gray-100 flex gap-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPasswordModal(false)}
+                                    className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-all duration-200"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    className="flex-1 py-3 bg-gray-900 hover:bg-black text-white font-bold rounded-xl transition-all duration-200 flex items-center justify-center gap-2"
+                                >
+                                    Update Password
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
 
             {/* Reschedule Modal - FR-47 */}
             {showRescheduleModal && rescheduleTarget && (
@@ -1528,46 +2042,59 @@ const VetDashboard = ({
                                     </div>
                                     <div>
                                         <h4 className="text-lg font-bold text-gray-900">{selectedRequest.patientName}</h4>
-                                        <p className="text-gray-500">Pet: {selectedRequest.petName} ({selectedRequest.petType})</p>
+                                        <p className="text-gray-500">
+                                            Pet: {selectedRequest.petName || 'No information provided by pet owner'}
+                                            {selectedRequest.petType ? ` (${selectedRequest.petType})` : ''}
+                                        </p>
                                     </div>
                                 </div>
 
                                 {/* Details Grid */}
                                 <div className="grid grid-cols-2 gap-4">
                                     <div className="bg-gray-50 p-4 rounded-xl">
-                                        <p className="text-sm text-gray-500 mb-1">Date & Time</p>
-                                        <p className="font-bold text-gray-900">{selectedRequest.date}</p>
+                                        <p className="text-sm text-gray-500 mb-1">Date &amp; Time</p>
+                                        <p className="font-bold text-gray-900">{selectedRequest.date || 'N/A'}</p>
                                     </div>
                                     <div className="bg-gray-50 p-4 rounded-xl">
                                         <p className="text-sm text-gray-500 mb-1">Consultation Type</p>
-                                        <p className="font-bold text-gray-900 capitalize">{selectedRequest.type}</p>
+                                        <p className="font-bold text-gray-900 capitalize">{selectedRequest.type || 'Video'}</p>
                                     </div>
                                     <div className="bg-gray-50 p-4 rounded-xl">
                                         <p className="text-sm text-gray-500 mb-1">Duration of Symptoms</p>
-                                        <p className="font-bold text-gray-900">{selectedRequest.duration}</p>
+                                        <p className="font-bold text-gray-900">
+                                            {selectedRequest.duration || <span className="text-gray-400 font-normal italic">No information provided by pet owner</span>}
+                                        </p>
                                     </div>
                                     <div className="bg-gray-50 p-4 rounded-xl">
                                         <p className="text-sm text-gray-500 mb-1">Price</p>
-                                        <p className="font-bold text-gray-900">{selectedRequest.price}</p>
+                                        <p className="font-bold text-gray-900">{selectedRequest.price || 'N/A'}</p>
                                     </div>
                                 </div>
 
                                 {/* Symptoms */}
                                 <div>
-                                    <h5 className="font-bold text-gray-900 mb-2">Symptoms & Condition</h5>
-                                    <p className="text-gray-600 bg-gray-50 p-4 rounded-xl">{selectedRequest.symptoms}</p>
+                                    <h5 className="font-bold text-gray-900 mb-2">Symptoms &amp; Condition</h5>
+                                    {selectedRequest.symptoms ? (
+                                        <p className="text-gray-600 bg-gray-50 p-4 rounded-xl">{selectedRequest.symptoms}</p>
+                                    ) : (
+                                        <p className="text-gray-400 italic bg-gray-50 p-4 rounded-xl">No information provided by pet owner</p>
+                                    )}
                                 </div>
 
                                 {/* Images */}
                                 <div>
                                     <h5 className="font-bold text-gray-900 mb-2">Attached Images</h5>
-                                    <div className="flex gap-4 overflow-x-auto pb-2">
-                                        {selectedRequest.images.map((img, idx) => (
-                                            <div key={idx} className="w-32 h-32 flex-shrink-0 cursor-pointer hover:opacity-90 transition-opacity">
-                                                <img src={img} alt={`Symptom ${idx + 1}`} className="w-full h-full object-cover rounded-xl border border-gray-200" />
-                                            </div>
-                                        ))}
-                                    </div>
+                                    {selectedRequest.images && selectedRequest.images.length > 0 ? (
+                                        <div className="flex gap-4 overflow-x-auto pb-2">
+                                            {selectedRequest.images.map((img, idx) => (
+                                                <div key={idx} className="w-32 h-32 flex-shrink-0 cursor-pointer hover:opacity-90 transition-opacity">
+                                                    <img src={img} alt={`Symptom ${idx + 1}`} className="w-full h-full object-cover rounded-xl border border-gray-200" />
+                                                </div>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <p className="text-gray-400 italic bg-gray-50 p-4 rounded-xl">No images provided by pet owner</p>
+                                    )}
                                 </div>
 
                                 {/* Actions */}
