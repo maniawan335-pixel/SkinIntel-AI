@@ -5,7 +5,7 @@ import { ArrowLeft, Clock, Info } from 'lucide-react';
 const PaymentMethods = ({ appointmentData, onBack }) => {
     
     // Fallback amount if not provided
-    const priceStr = appointmentData?.price || '$45';
+    const priceStr = appointmentData?.price || '1000';
     const amount = priceStr.replace('$', '').replace('PKR', '').trim();
 
     return (

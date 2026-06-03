@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { ArrowLeft, Star, MapPin, Calendar, Search, Filter, Sparkles, User, Award, ShieldCheck, ExternalLink } from 'lucide-react';
 import { translations } from '../utils/translations';
 import { getVeterinarians } from '../utils/api';
@@ -12,6 +13,14 @@ const Veterinarians = ({ onBack, language = 'en', onBookAppointment, hideMap = t
     const [view, setView] = useState('list'); // 'list' or 'profile'
     const [selectedVet, setSelectedVet] = useState(null);
     const [isBookingOpen, setIsBookingOpen] = useState(false);
+    const location = useLocation();
+    const [initialBookingData, setInitialBookingData] = useState(null);
+
+    useEffect(() => {
+        if (location.state) {
+            setInitialBookingData(location.state);
+        }
+    }, [location.state]);
     const [activeCategory, setActiveCategory] = useState('All');
 
     const handleBookClick = (vet) => {
@@ -45,10 +54,12 @@ const Veterinarians = ({ onBack, language = 'en', onBookAppointment, hideMap = t
                     experience: vet.experience || "5",
                     reviewCount: vet.review_count || 0,
                     address: vet.clinic_address || "Virtual Clinic",
+                    location: vet.location || "",
                     headline: vet.headline || "Dedicated to providing compassionate care for your pets.",
                     bio: vet.bio || "",
                     image: vet.profile_photo || `https://ui-avatars.com/api/?name=${encodeURIComponent(vet.full_name)}&background=FED7AA&color=C2410C&size=150`,
                     is_available: vet.is_available,
+                    is_approved: vet.is_approved,
                     fee: vet.consultation_fee || "1000",
                     clinicName: vet.clinic_name || "Pet Clinic"
                 }));
@@ -63,10 +74,16 @@ const Veterinarians = ({ onBack, language = 'en', onBookAppointment, hideMap = t
     }, []);
 
     const categories = ['All', ...VET_SPECIALTIES];
-    const availableVets = vets.filter(vet => vet.is_available === true);
+    
+    // Show all vets, but we can sort them so available ones appear first
+    const sortedVets = [...vets].sort((a, b) => {
+        if (a.is_available === b.is_available) return 0;
+        return a.is_available ? -1 : 1;
+    });
+
     const filteredVets = activeCategory === 'All' 
-        ? availableVets 
-        : availableVets.filter(vet => (vet.specialties || []).some(s => s.toLowerCase().includes(activeCategory.toLowerCase())));
+        ? sortedVets 
+        : sortedVets.filter(vet => (vet.specialties || []).some(s => s.toLowerCase().includes(activeCategory.toLowerCase())));
 
     if (view === 'profile' && selectedVet) {
         return (
@@ -185,9 +202,20 @@ const Veterinarians = ({ onBack, language = 'en', onBookAppointment, hideMap = t
                                             </div>
                                         </div>
 
-                                        <h3 className="font-bold text-xl text-gray-900 mb-1 group-hover:text-orange-500 transition-colors">
-                                            {vet.name}
-                                        </h3>
+                                        <div className="flex items-center gap-2 mb-1">
+                                            <h3 className="font-bold text-xl text-gray-900 group-hover:text-orange-500 transition-colors">
+                                                {vet.name}
+                                            </h3>
+                                            {vet.is_approved && (
+                                                <svg className="w-5 h-5 text-green-500" viewBox="0 0 24 24" fill="currentColor">
+                                                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" />
+                                                </svg>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center text-gray-500 mb-3 text-sm">
+                                            <MapPin className="w-4 h-4 mr-1 text-orange-400 shrink-0" />
+                                            {vet.location || vet.address}
+                                        </div>
                                         
                                         <div className="flex flex-wrap gap-1.5 mb-4">
                                             {vet.specialties.slice(0, 2).map((s, idx) => (
@@ -249,6 +277,9 @@ const Veterinarians = ({ onBack, language = 'en', onBookAppointment, hideMap = t
                 onClose={() => setIsBookingOpen(false)}
                 vetName={selectedVet?.name}
                 vetEmail={selectedVet?.email}
+                vetFee={selectedVet?.fee}
+                initialSymptoms={initialBookingData?.symptoms}
+                diagnosisId={initialBookingData?.diagnosisId}
                 onConfirm={handleBookingConfirm}
                 language={language}
                 myPets={myPets}

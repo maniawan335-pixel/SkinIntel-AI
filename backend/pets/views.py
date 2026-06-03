@@ -9,7 +9,7 @@ from .serializers import PetSerializer
 @parser_classes([MultiPartParser, FormParser, JSONParser])
 def pet_list(request):
     if request.method == 'GET':
-        email = request.user.email
+        email = request.query_params.get('owner_email') or request.user.email
         
         pets = Pet.objects.filter(owner_email=email)
         serializer = PetSerializer(pets, many=True)
@@ -25,3 +25,17 @@ def pet_list(request):
             serializer.save()
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+@api_view(['GET'])
+def get_pet_by_name(request):
+    owner_email = request.query_params.get('owner_email')
+    pet_name = request.query_params.get('pet_name')
+    
+    if not owner_email or not pet_name:
+        return Response({'error': 'owner_email and pet_name are required'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    try:
+        pet = Pet.objects.get(owner_email=owner_email, name__iexact=pet_name)
+        serializer = PetSerializer(pet)
+        return Response(serializer.data)
+    except Pet.DoesNotExist:
+        return Response({'error': 'Pet not found'}, status=status.HTTP_404_NOT_FOUND)

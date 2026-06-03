@@ -7,8 +7,17 @@ class CustomJWTAuthentication(JWTAuthentication):
         user_id = validated_token.get('user_id')
         role = validated_token.get('role')
 
-        if not user_id or not role:
+        if not user_id:
             raise AuthenticationFailed('Invalid token payload', code='invalid_payload')
+
+        # Allow Django superusers (admin) who don't have a specific role in their token
+        if not role:
+            from django.contrib.auth.models import User as AdminUser
+            try:
+                user = AdminUser.objects.get(id=user_id)
+                return user
+            except AdminUser.DoesNotExist:
+                raise AuthenticationFailed('User not found', code='user_not_found')
 
         if role == 'owner':
             try:

@@ -6,9 +6,12 @@ from .views import (
     update_appointment_status, issue_prescription,
     get_agora_token,
     save_vet_schedule, get_vet_earnings, vet_reviews, get_vet_reviews_public,
+    update_owner_profile, submit_complaint, my_complaints, vet_payment_account
 )
 
 urlpatterns = [
+    path('complaint/', submit_complaint, name='submit_complaint'),
+    path('complaints/mine/', my_complaints, name='my_complaints'),
     path('signup/', signup, name='signup'),
     path('login/', login, name='login'),
     path('vet/signup/', vet_signup, name='vet_signup'),
@@ -28,5 +31,8 @@ urlpatterns = [
     path('appointments/<int:pk>/status/', update_appointment_status, name='update_appointment_status'),
     path('appointments/<int:pk>/prescription/', issue_prescription, name='issue_prescription'),
     path('agora/token/', get_agora_token, name='get_agora_token'),
+    path('profile/', update_owner_profile, name='update_owner_profile'),
+    path('profile', update_owner_profile),
+    path('vet/payment-account/', vet_payment_account, name='vet_payment_account'),
 ]
 

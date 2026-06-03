@@ -194,3 +194,141 @@ export const generateDiagnosisPDF = (diagnosisResult, petInfo = {}) => {
     // Save
     doc.save(`Diagnosis_Report_${diagnosisResult.condition?.replace(/\s+/g, '_') || 'Result'}.pdf`);
 };
+
+export const generateConsultationPDF = (appointment, ownerInfo = {}, vetInfo = {}) => {
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const margin = 20;
+
+    // --- Header ---
+    doc.setFontSize(24);
+    doc.setTextColor(249, 115, 22); // Orange-500
+    doc.text("Consultation Report", pageWidth / 2, 25, { align: "center" });
+
+    doc.setFontSize(10);
+    doc.setTextColor(100);
+    doc.text(`Skin Intel PetCare AI • Issued on ${appointment.prescription_date || new Date().toLocaleDateString()}`, pageWidth / 2, 32, { align: "center" });
+
+    // Divider
+    doc.setDrawColor(249, 115, 22);
+    doc.setLineWidth(0.5);
+    doc.line(margin, 38, pageWidth - margin, 38);
+
+    let y = 50;
+
+    // --- Section: General Info (Two Columns) ---
+    doc.setFontSize(12);
+    doc.setTextColor(0);
+    doc.setFont("helvetica", "bold");
+    doc.text("Patient Information", margin, y);
+    doc.text("Veterinarian Details", pageWidth / 2 + 10, y);
+    
+    y += 8;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.setTextColor(60);
+
+    // Column 1: Pet
+    doc.text(`Pet Name: ${appointment.pet_name}`, margin, y);
+    y += 6;
+    doc.text(`Species: ${appointment.pet_type || 'N/A'}`, margin, y);
+    y += 6;
+    doc.text(`Breed: ${appointment.pet_breed || 'N/A'}`, margin, y);
+    y += 6;
+    doc.text(`Age/Gender: ${appointment.pet_age || 'N/A'} / ${appointment.pet_gender || 'N/A'}`, margin, y);
+
+    // Column 2: Vet (Reset Y for Column 2)
+    let yColumn2 = 58;
+    doc.text(`Dr. ${appointment.vet_full_name || appointment.vet_name}`, pageWidth / 2 + 10, yColumn2);
+    yColumn2 += 6;
+    doc.text(`Specialization: ${vetInfo.specialization || 'Veterinary Surgeon'}`, pageWidth / 2 + 10, yColumn2);
+    yColumn2 += 6;
+    doc.text(`Contact: ${vetInfo.phone || 'N/A'}`, pageWidth / 2 + 10, yColumn2);
+
+    y = Math.max(y, yColumn2) + 15;
+
+    // --- Section: Diagnosis ---
+    doc.setFontSize(12);
+    doc.setTextColor(0);
+    doc.setFont("helvetica", "bold");
+    doc.text("Diagnosis & Findings", margin, y);
+    y += 8;
+    
+    doc.setFillColor(255, 247, 237); // Orange-50
+    doc.setDrawColor(254, 215, 170); // Orange-200
+    const diagnosisText = appointment.prescription_diagnosis || appointment.condition || "No specific diagnosis recorded.";
+    const splitDiagnosis = doc.splitTextToSize(diagnosisText, pageWidth - (margin * 2) - 10);
+    const boxHeight = (splitDiagnosis.length * 5) + 10;
+    
+    doc.roundedRect(margin, y, pageWidth - (margin * 2), boxHeight, 3, 3, 'FD');
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.setTextColor(60);
+    doc.text(splitDiagnosis, margin + 5, y + 7);
+    
+    y += boxHeight + 15;
+
+    // --- Section: Prescription ---
+    doc.setFontSize(14);
+    doc.setTextColor(249, 115, 22);
+    doc.setFont("helvetica", "bold");
+    doc.text("℞ Prescription", margin, y);
+    y += 10;
+
+    const medications = appointment.prescription_medications || [];
+    if (medications.length > 0) {
+        // Table Header
+        doc.setFillColor(243, 244, 246);
+        doc.rect(margin, y, pageWidth - (margin * 2), 10, 'F');
+        doc.setFontSize(10);
+        doc.setTextColor(31, 41, 55);
+        doc.text("Medication", margin + 5, y + 7);
+        doc.text("Dosage", margin + 70, y + 7);
+        doc.text("Duration", margin + 120, y + 7);
+        y += 15;
+
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(75, 85, 99);
+        medications.forEach((m) => {
+            doc.text(m.name || "N/A", margin + 5, y);
+            doc.text(m.dosage || "N/A", margin + 70, y);
+            doc.text(m.duration || "N/A", margin + 120, y);
+            y += 8;
+            if (y > 270) { doc.addPage(); y = 20; }
+        });
+    } else {
+        doc.setFont("helvetica", "italic");
+        doc.setTextColor(156, 163, 175);
+        doc.text("No specific medications prescribed during this session.", margin + 5, y);
+        y += 10;
+    }
+
+    y += 10;
+    // --- Section: Notes ---
+    if (appointment.prescription_notes) {
+        doc.setFontSize(12);
+        doc.setTextColor(0);
+        doc.setFont("helvetica", "bold");
+        doc.text("Veterinary Notes & Instructions", margin, y);
+        y += 8;
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(10);
+        doc.setTextColor(60);
+        const notes = doc.splitTextToSize(appointment.prescription_notes, pageWidth - (margin * 2));
+        doc.text(notes, margin, y);
+        y += (notes.length * 5) + 15;
+    }
+
+    // --- Footer ---
+    const pageHeight = doc.internal.pageSize.getHeight();
+    doc.setDrawColor(229, 231, 235);
+    doc.line(margin, pageHeight - 35, pageWidth - margin, pageHeight - 35);
+    
+    doc.setFontSize(8);
+    doc.setTextColor(156, 163, 175);
+    doc.text("This is an electronically generated report from Skin Intel PetCare AI.", margin, pageHeight - 25);
+    doc.text("For any emergencies, please visit your nearest veterinary clinic immediately.", margin, pageHeight - 20);
+
+    // Save
+    doc.save(`Consultation_Report_${appointment.pet_name}_${appointment.id}.pdf`);
+};

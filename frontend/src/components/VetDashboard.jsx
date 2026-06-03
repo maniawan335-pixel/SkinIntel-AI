@@ -25,13 +25,14 @@ import {
     Camera
 } from 'lucide-react';
 import { translations } from '../utils/translations';
-import { getVetProfile, updateVetProfile, predictDisease, getDiagnoses, acceptConsultation, rejectConsultation, saveVetSchedule, getVetEarnings, getVetReviews } from '../utils/api';
+import { getVetProfile, updateVetProfile, predictDisease, getDiagnoses, acceptConsultation, rejectConsultation, saveVetSchedule, getVetEarnings, getVetReviews, getVetPaymentAccount, updateVetPaymentAccount } from '../utils/api';
 import { diseaseData } from '../utils/diseaseData';
 import { generateDiagnosisPDF } from '../utils/generatePdf';
 import { VET_SPECIALTIES } from '../utils/constants';
 import NotificationBell from './NotificationBell';
-import { X, Check, Stethoscope } from 'lucide-react';
+import { X, Check, Stethoscope, ShieldAlert } from 'lucide-react';
 import MedicalHistory from './MedicalHistory';
+import BroadcastBanner from './BroadcastBanner';
 
 const VetDashboard = ({
     user,
@@ -62,8 +63,8 @@ const VetDashboard = ({
             const newNotifs = newAppointments.map(apt => ({
                 id: Date.now() + Math.random(),
                 text: apt.isEmergency
-                    ? `🚨 EMERGENCY: ${apt.petOwner || 'A pet owner'} needs urgent consultation for ${apt.petName || 'their pet'}!`
-                    : `📋 New consultation request from ${apt.petOwner || 'a pet owner'} for ${apt.petName || 'their pet'}.`,
+                    ? `🚨 EMERGENCY: ${apt.pet_owner || 'A pet owner'} needs urgent consultation for ${apt.pet_name || 'their pet'}!`
+                    : `📋 New consultation request from ${apt.pet_owner || 'a pet owner'} for ${apt.pet_name || 'their pet'}.`,
                 time: 'Just now',
                 read: false
             }));
@@ -86,7 +87,7 @@ const VetDashboard = ({
                         fired.add(idx);
                         setNotifications(prev => [{
                             id: Date.now() + idx,
-                            text: `⏰ Reminder: Appointment with ${apt.petOwner || 'patient'} (${apt.petName || 'pet'}) starts in ${Math.round(mins)} min!`,
+                            text: `⏰ Reminder: Appointment with ${apt.pet_owner || 'patient'} (${apt.pet_name || 'pet'}) starts in ${Math.round(mins)} min!`,
                             time: 'Just now',
                             read: false
                         }, ...prev]);
@@ -264,6 +265,50 @@ const VetDashboard = ({
     // Today's Earnings State
     const [todaysEarnings, setTodaysEarnings] = useState(null);
 
+    // Payment Account State
+    const [paymentAccount, setPaymentAccount] = useState({
+        bank_name: '', account_number: '',
+        total_revenue: 0, paid_amount: 0, remaining_amount: 0, total_consultations: 0
+    });
+    const [isEditingPayment, setIsEditingPayment] = useState(false);
+    const [paymentForm, setPaymentForm] = useState({ bank_name: '', account_number: '' });
+    const [paymentSaving, setPaymentSaving] = useState(false);
+    const [paymentSaved, setPaymentSaved] = useState(false);
+
+    const loadPaymentAccount = () => {
+        getVetPaymentAccount()
+            .then(data => {
+                setPaymentAccount(data);
+                setPaymentForm({ bank_name: data.bank_name || '', account_number: data.account_number || '' });
+            })
+            .catch(() => {});
+    };
+
+    React.useEffect(() => {
+        if (user?.email && activeTab === 'profile') {
+            loadPaymentAccount();
+        }
+    }, [user?.email, activeTab]);
+
+    const handleSavePaymentAccount = async () => {
+        if (!paymentForm.bank_name.trim() || !paymentForm.account_number.trim()) {
+            alert('Please fill in both bank name and account number.');
+            return;
+        }
+        setPaymentSaving(true);
+        try {
+            await updateVetPaymentAccount(paymentForm);
+            setPaymentSaved(true);
+            setIsEditingPayment(false);
+            loadPaymentAccount();
+            setTimeout(() => setPaymentSaved(false), 3000);
+        } catch (err) {
+            alert('Failed to save payment account.');
+        } finally {
+            setPaymentSaving(false);
+        }
+    };
+
     React.useEffect(() => {
         if (user?.email) {
             getVetEarnings()
@@ -283,16 +328,20 @@ const VetDashboard = ({
         experience: '',
         clinicName: '',
         address: '',
+        location: '',
         headline: '',
         bio: '',
         consultationFee: '1000',
         isAvailable: true,
+        isApproved: user?.is_approved || false,
+        isRejected: false,
+        rejectionReason: '',
         profileImage: null,
     });
     const [showSpecialtyDropdown, setShowSpecialtyDropdown] = useState(false);
 
     React.useEffect(() => {
-        if (user?.email && activeTab === 'profile') {
+        if (user?.email) {
             getVetProfile().then(data => {
                 setProfileData(prev => ({
                     ...prev,
@@ -304,10 +353,14 @@ const VetDashboard = ({
                     experience: data.experience || '',
                     clinicName: data.clinic_name || '',
                     address: data.clinic_address || '',
+                    location: data.location || '',
                     headline: data.headline || '',
                     bio: data.bio || '',
                     consultationFee: data.consultation_fee || '1000',
                     isAvailable: data.is_available !== undefined ? data.is_available : true,
+                    isApproved: data.is_approved === true,
+                    isRejected: data.is_rejected === true,
+                    rejectionReason: data.rejection_reason || '',
                     profileImage: data.profile_photo || null,
                 }));
                 if (data.profile_photo) setProfileImagePreview(data.profile_photo);
@@ -316,7 +369,7 @@ const VetDashboard = ({
                 }
             }).catch(err => console.error('Failed to load profile', err));
         }
-    }, [user?.email, activeTab, userName]);
+    }, [user?.email, userName]);
 
     const [passwordData, setPasswordData] = useState({
         currentPassword: '',
@@ -489,12 +542,13 @@ const VetDashboard = ({
     ];
 
     const navigationTabs = [
-        { id: 'dashboard', label: t.vetDashboard?.dashboard || 'Dashboard' },
-        { id: 'availability', label: t.vetDashboard?.availability || 'Availability' },
+        { id: 'dashboard',     label: t.vetDashboard?.dashboard     || 'Dashboard' },
+        { id: 'availability',  label: t.vetDashboard?.availability  || 'Availability' },
         { id: 'consultations', label: t.vetDashboard?.consultations || 'Consultations' },
-        { id: 'history', label: 'History' },
-        { id: 'reviews', label: 'Reviews' },
-        { id: 'profile', label: t.vetDashboard?.profile || 'Profile' }
+        { id: 'history',       label: 'History' },
+        { id: 'reviews',       label: 'Reviews' },
+        { id: 'profile',       label: t.vetDashboard?.profile       || 'Profile' },
+        { id: 'support',       label: '🛡️ Support' },
     ];
 
 
@@ -510,6 +564,7 @@ const VetDashboard = ({
             formData.append('experience', profileData.experience);
             formData.append('clinic_name', profileData.clinicName);
             formData.append('clinic_address', profileData.address);
+            formData.append('location', profileData.location);
             formData.append('headline', profileData.headline);
             formData.append('bio', profileData.bio);
             formData.append('consultation_fee', profileData.consultationFee);
@@ -551,7 +606,11 @@ const VetDashboard = ({
 
 
     return (
-        <div className={`min-h-screen bg-[#FFF7ED] ${language === 'ur' ? 'font-noto-nastaliq text-right' : ''}`}>
+        <div className={`min-h-screen bg-[#FFF7ED] relative ${language === 'ur' ? 'font-noto-nastaliq text-right' : ''}`}>
+            
+            
+            {/* Dashboard Navbar */}
+
             {/* Dashboard Navbar */}
             <nav className="bg-white border-b border-gray-100 relative z-50">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between">
@@ -600,12 +659,111 @@ const VetDashboard = ({
                                 </div>
                             )}
                         </div>
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 bg-gray-200 rounded-full flex items-center justify-center overflow-hidden border-2 border-white shadow-sm">
+                                {user?.profile_photo ? (
+                                    <img
+                                        src={user.profile_photo.startsWith('http') ? user.profile_photo : `http://127.0.0.1:8000${user.profile_photo}`}
+                                        alt="Vet Profile"
+                                        className="w-full h-full object-cover"
+                                        onError={(e) => {
+                                            e.target.onerror = null;
+                                            e.target.src = 'https://ui-avatars.com/api/?name=' + encodeURIComponent(userName) + '&background=random';
+                                        }}
+                                    />
+                                ) : (
+                                    <User className="w-6 h-6 text-gray-500" />
+                                )}
+                            </div>
+                            <span className="text-sm font-bold text-gray-700 hidden sm:block capitalize">
+                                {userName}
+                            </span>
+                        </div>
                     </div>
                 </div>
             </nav>
 
             {/* Main Content */}
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 relative">
+                
+                {/* Approval Lock & Rejection Overlay */}
+                {(!profileData.isApproved && !profileData.isRejected) && (
+                    <div className="absolute inset-0 z-40 bg-white/60 backdrop-blur-md rounded-3xl flex flex-col items-center justify-center pt-32 pb-10">
+                        <div className="bg-white p-8 rounded-2xl shadow-xl max-w-lg text-center border border-orange-100 flex flex-col items-center">
+                            <div className="w-16 h-16 bg-orange-100 text-orange-500 rounded-full flex items-center justify-center mb-6">
+                                <Lock className="w-8 h-8" />
+                            </div>
+                            <h2 className="text-2xl font-bold text-gray-900 mb-2">Account Pending Verification</h2>
+                            <p className="text-gray-500 mb-6">
+                                Your account is currently pending verification. You will not be able to access the dashboard, perform AI analysis, or accept consultations until an administrator approves your account. This process typically takes up to 1 business day.
+                            </p>
+                            <button onClick={onLogout} className="px-6 py-3 bg-gray-100 text-gray-700 font-bold rounded-xl hover:bg-gray-200 transition-all">
+                                Log Out
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {profileData.isRejected && (
+                    <div className="absolute inset-0 z-50 bg-white/80 backdrop-blur-md rounded-3xl flex flex-col items-center justify-center pt-10 pb-10 overflow-y-auto">
+                        <div className="bg-white p-8 rounded-2xl shadow-2xl w-full max-w-xl text-center border border-red-200 flex flex-col items-center my-auto">
+                            <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mb-4">
+                                <X className="w-8 h-8" />
+                            </div>
+                            <h2 className="text-2xl font-bold text-red-600 mb-2">Registration Rejected</h2>
+                            <p className="text-gray-700 font-medium bg-red-50 p-4 rounded-xl mb-6 w-full text-left">
+                                <strong className="block text-red-800 mb-1">Reason for Rejection:</strong>
+                                {profileData.rejectionReason || "Your documents did not meet the verification requirements."}
+                            </p>
+                            <p className="text-gray-500 mb-6 text-sm">
+                                Please upload valid, clear, and readable documents to verify your identity and credentials.
+                            </p>
+
+                            <form className="w-full text-left space-y-4 mb-6" onSubmit={async (e) => {
+                                e.preventDefault();
+                                const fd = new FormData(e.target);
+                                try {
+                                    await updateVetProfile(fd);
+                                    alert("Documents submitted successfully! Your account is back in review.");
+                                    setProfileData(prev => ({ ...prev, isRejected: false }));
+                                } catch (err) {
+                                    alert("Failed to submit documents. Please try again.");
+                                }
+                            }}>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1">Veterinary License</label>
+                                    <input type="file" name="document_license" required className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100 border border-gray-200 rounded-xl p-2" />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1">DVM Degree</label>
+                                    <input type="file" name="document_degree" required className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100 border border-gray-200 rounded-xl p-2" />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1">CNIC / ID Card</label>
+                                    <input type="file" name="document_id" required className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100 border border-gray-200 rounded-xl p-2" />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1">Other Documents (Optional)</label>
+                                    <input type="file" name="document_other" className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200 border border-gray-200 rounded-xl p-2" />
+                                </div>
+                                <div className="pt-4 flex gap-3">
+                                    <button type="submit" className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-bold py-3 rounded-xl transition-all">
+                                        Submit Documents
+                                    </button>
+                                    <button type="button" onClick={onLogout} className="flex-1 bg-gray-100 text-gray-700 font-bold py-3 rounded-xl hover:bg-gray-200 transition-all">
+                                        Log Out
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                )}
+
+                {/* Broadcast Banner */}
+                <div className="mb-6">
+                    <BroadcastBanner userRole="vet" />
+                </div>
+
                 {/* Welcome Banner */}
                 <div className="bg-gradient-to-r from-orange-500 to-orange-600 rounded-2xl p-6 sm:p-8 mb-8 text-white">
                     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -663,21 +821,31 @@ const VetDashboard = ({
 
                 {/* Navigation Tabs */}
                 <div className="bg-white rounded-2xl border border-gray-100 mb-8 overflow-hidden">
-                    <div className="flex border-b border-gray-100">
+                    <div className="flex border-b border-gray-100 overflow-x-auto">
                         {navigationTabs.map((tab) => (
                             <button
                                 key={tab.id}
-                                onClick={() => setActiveTab(tab.id)}
-                                className={`flex-1 px-6 py-4 text-sm font-medium transition-all duration-200 ${activeTab === tab.id
-                                    ? 'bg-gray-50 text-gray-900 border-b-2 border-orange-500'
-                                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-                                    }`}
+                                onClick={() => {
+                                    if (tab.id === 'support') {
+                                        if (onNavigate) onNavigate('support');
+                                    } else {
+                                        setActiveTab(tab.id);
+                                    }
+                                }}
+                                className={`flex-1 px-6 py-4 text-sm font-medium transition-all duration-200 whitespace-nowrap ${
+                                    tab.id === 'support'
+                                        ? 'text-purple-600 hover:bg-purple-50'
+                                        : activeTab === tab.id
+                                            ? 'bg-gray-50 text-gray-900 border-b-2 border-orange-500'
+                                            : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
+                                }`}
                             >
                                 {tab.label}
                             </button>
                         ))}
                     </div>
                 </div>
+
 
                 {/* Quick Actions */}
                 <div className="mb-8">
@@ -923,14 +1091,24 @@ const VetDashboard = ({
                                                     </p>
                                                 </div>
                                             )}
-                                            {/* Images from pet owner */}
-                                            {(c.condition_image_1 || c.condition_image_2) && (
-                                                <div className="flex gap-2 mb-3">
-                                                    {[c.condition_image_1, c.condition_image_2].filter(Boolean).map((img, idx) => (
-                                                        <img key={idx} src={img} alt="Condition" className="w-20 h-20 rounded-xl object-cover border border-gray-200" />
-                                                    ))}
+                                            {/* AI Diagnosis Attachment */}
+                                            {c.ai_diagnosis && (
+                                                <div className="mb-3 p-3 bg-blue-50 border border-blue-100 rounded-xl flex items-center gap-4">
+                                                    {c.ai_diagnosis.image && (
+                                                        <img 
+                                                            src={c.ai_diagnosis.image} 
+                                                            alt="AI Analysis" 
+                                                            className="w-16 h-16 rounded-lg object-cover border border-blue-200" 
+                                                        />
+                                                    )}
+                                                    <div>
+                                                        <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">AI Detection Result</p>
+                                                        <p className="font-bold text-gray-900 capitalize">{c.ai_diagnosis.disease}</p>
+                                                        <p className="text-xs text-blue-500 font-medium">{c.ai_diagnosis.confidence}% confidence score</p>
+                                                    </div>
                                                 </div>
                                             )}
+
                                             <div className="flex gap-2">
                                                 <button
                                                     onClick={async () => {
@@ -1002,9 +1180,41 @@ const VetDashboard = ({
                                                     {c.condition && (
                                                         <p className="text-xs text-gray-500 mt-1"><span className="font-semibold">Condition:</span> {c.condition}</p>
                                                     )}
+
+                                                    {/* AI Diagnosis Attachment */}
+                                                    {c.ai_diagnosis && (
+                                                        <div className="mt-2 p-2 bg-blue-50 border border-blue-100 rounded-xl flex items-center gap-3">
+                                                            {c.ai_diagnosis.image && (
+                                                                <img 
+                                                                    src={c.ai_diagnosis.image} 
+                                                                    alt="AI Analysis" 
+                                                                    className="w-12 h-12 rounded-lg object-cover border border-blue-200" 
+                                                                />
+                                                            )}
+                                                            <div>
+                                                                <p className="text-[9px] font-bold text-blue-600 uppercase tracking-wider">AI Detection Result</p>
+                                                                <p className="font-bold text-gray-900 text-xs capitalize">{c.ai_diagnosis.disease}</p>
+                                                                <p className="text-[10px] text-blue-500 font-medium">{c.ai_diagnosis.confidence}% confidence</p>
+                                                            </div>
+                                                        </div>
+                                                    )}
+
                                                     <div className="mt-3">
                                                         <button
-                                                            onClick={() => onJoinCall && onJoinCall({ id: c.appointment_id, vetName: c.vet_name, petName: c.pet_name, status: 'confirmed', consultation_id: c.id })}
+                                                            onClick={() => onJoinCall && onJoinCall({ 
+                                                                id: c.appointment_id, 
+                                                                vet_name: c.vet_name, 
+                                                                pet_name: c.pet_name, 
+                                                                pet_type: c.pet_type,
+                                                                pet_breed: c.pet_breed,
+                                                                pet_age: c.pet_age,
+                                                                pet_gender: c.pet_gender,
+                                                                pet_owner_name: c.pet_owner_name,
+                                                                user_email: c.pet_owner_email,
+                                                                condition: c.condition,
+                                                                status: 'confirmed', 
+                                                                consultation_id: c.id 
+                                                            })}
                                                             className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 transition-all"
                                                         >
                                                             <Video size={16} /> Join Session
@@ -1353,7 +1563,7 @@ const VetDashboard = ({
                                                         }}
                                                         className="flex items-center gap-1.5 px-3 py-2 bg-blue-50 text-blue-600 rounded-lg text-xs font-bold hover:bg-blue-100 transition-all duration-200 border border-blue-100"
                                                     >
-                                                        <Download size={13} />
+                                                        <DownloadIcon size={13} />
                                                         Download Rx
                                                     </button>
                                                 </div>
@@ -1644,6 +1854,20 @@ const VetDashboard = ({
                                             }`}
                                     />
                                 </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">Location</label>
+                                    <input
+                                        type="text"
+                                        value={profileData.location}
+                                        onChange={(e) => handleProfileChange('location', e.target.value)}
+                                        disabled={!isEditingProfile}
+                                        className={`w-full px-4 py-3 border rounded-xl transition-all duration-200 ${isEditingProfile
+                                            ? 'border-gray-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20'
+                                            : 'border-gray-100 bg-gray-50 text-gray-500'
+                                            }`}
+                                        placeholder="e.g. Islamabad, Lahore"
+                                    />
+                                </div>
                                 <div className="md:col-span-2">
                                     <label className="block text-sm font-bold text-gray-700 mb-2">Profile Headline (Catchy Title)</label>
                                     <input
@@ -1709,6 +1933,118 @@ const VetDashboard = ({
 
 
 
+                            {/* ── My Payments Section ─────────────────────────────── */}
+                            <div className="mt-8 border-t border-gray-100 pt-8">
+                                <div className="flex items-center justify-between mb-6">
+                                    <div>
+                                        <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                                            <DollarSign size={20} className="text-orange-500" />
+                                            My Payments
+                                        </h3>
+                                        <p className="text-sm text-gray-500 mt-0.5">Your payment account & earnings summary</p>
+                                    </div>
+                                    {!isEditingPayment && (
+                                        <button
+                                            onClick={() => { setIsEditingPayment(true); setPaymentForm({ bank_name: paymentAccount.bank_name, account_number: paymentAccount.account_number }); }}
+                                            className="text-orange-500 font-bold hover:text-orange-600 px-4 py-2 text-sm bg-orange-50 rounded-xl border border-orange-100 transition-all"
+                                        >
+                                            {paymentAccount.bank_name ? 'Edit Account' : '+ Add Account'}
+                                        </button>
+                                    )}
+                                </div>
+
+                                {/* Revenue Stats */}
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                                    <div className="bg-gradient-to-br from-blue-50 to-blue-100/50 border border-blue-100 rounded-2xl p-5 text-center">
+                                        <p className="text-xs font-bold text-blue-500 uppercase tracking-wider mb-1">Total Revenue</p>
+                                        <p className="text-2xl font-bold text-blue-700">PKR {paymentAccount.total_revenue?.toFixed(0) ?? '0'}</p>
+                                        <p className="text-xs text-blue-400 mt-1">{paymentAccount.total_consultations ?? 0} consultations</p>
+                                    </div>
+                                    <div className="bg-gradient-to-br from-green-50 to-green-100/50 border border-green-100 rounded-2xl p-5 text-center">
+                                        <p className="text-xs font-bold text-green-600 uppercase tracking-wider mb-1">Paid Amount</p>
+                                        <p className="text-2xl font-bold text-green-700">PKR {paymentAccount.paid_amount?.toFixed(0) ?? '0'}</p>
+                                        <p className="text-xs text-green-400 mt-1">Transferred to account</p>
+                                    </div>
+                                    <div className="bg-gradient-to-br from-orange-50 to-orange-100/50 border border-orange-100 rounded-2xl p-5 text-center">
+                                        <p className="text-xs font-bold text-orange-500 uppercase tracking-wider mb-1">Remaining</p>
+                                        <p className="text-2xl font-bold text-orange-600">PKR {paymentAccount.remaining_amount?.toFixed(0) ?? '0'}</p>
+                                        <p className="text-xs text-orange-400 mt-1">Pending payout</p>
+                                    </div>
+                                </div>
+
+                                {/* Bank Account Info */}
+                                {isEditingPayment ? (
+                                    <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6 space-y-4">
+                                        <h4 className="font-bold text-gray-800 mb-2">Payment Account Details</h4>
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="block text-sm font-bold text-gray-700 mb-1">Bank / Service Name</label>
+                                                <input
+                                                    type="text"
+                                                    placeholder="e.g. JazzCash, EasyPaisa, HBL, MCB..."
+                                                    value={paymentForm.bank_name}
+                                                    onChange={e => setPaymentForm(prev => ({ ...prev, bank_name: e.target.value }))}
+                                                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition-all"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-bold text-gray-700 mb-1">Account Number / IBAN</label>
+                                                <input
+                                                    type="text"
+                                                    placeholder="e.g. 03001234567 or PK36SCBL..."
+                                                    value={paymentForm.account_number}
+                                                    onChange={e => setPaymentForm(prev => ({ ...prev, account_number: e.target.value }))}
+                                                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition-all"
+                                                />
+                                            </div>
+                                        </div>
+                                        <div className="flex gap-3 pt-2">
+                                            <button
+                                                onClick={handleSavePaymentAccount}
+                                                disabled={paymentSaving}
+                                                className="flex items-center gap-2 px-6 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white font-bold rounded-xl transition-all"
+                                            >
+                                                {paymentSaving ? <span className="animate-spin inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full" /> : <Save size={16} />}
+                                                {paymentSaving ? 'Saving...' : 'Save Account'}
+                                            </button>
+                                            <button
+                                                onClick={() => setIsEditingPayment(false)}
+                                                className="px-6 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-all"
+                                            >Cancel</button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className={`rounded-2xl border p-5 flex items-center justify-between ${paymentAccount.bank_name ? 'bg-white border-gray-200' : 'bg-orange-50/50 border-orange-100 border-dashed'}`}>
+                                        {paymentAccount.bank_name ? (
+                                            <>
+                                                <div className="flex items-center gap-4">
+                                                    <div className="w-12 h-12 bg-orange-100 rounded-2xl flex items-center justify-center">
+                                                        <DollarSign size={22} className="text-orange-600" />
+                                                    </div>
+                                                    <div>
+                                                        <p className="font-bold text-gray-900">{paymentAccount.bank_name}</p>
+                                                        <p className="text-sm text-gray-500 font-mono">{paymentAccount.account_number}</p>
+                                                    </div>
+                                                </div>
+                                                {paymentSaved && (
+                                                    <span className="flex items-center gap-1 text-green-600 text-sm font-bold bg-green-50 px-3 py-1 rounded-full">
+                                                        <CheckCircle size={14} /> Saved!
+                                                    </span>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <div className="flex items-center gap-3 text-gray-500">
+                                                <DollarSign size={20} className="text-orange-400" />
+                                                <div>
+                                                    <p className="font-bold text-gray-700">No payment account added yet</p>
+                                                    <p className="text-sm">Add your bank/JazzCash/EasyPaisa account so admin can send your payouts.</p>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
                             <div className="mt-8 border-t border-gray-100 pt-8">
                                 <h3 className="text-lg font-bold text-red-600 mb-4 flex items-center gap-2">
                                     <LogOut size={18} />
@@ -1732,6 +2068,7 @@ const VetDashboard = ({
                                     </button>
                                 </div>
                             </div>
+
 
 
                         </div>

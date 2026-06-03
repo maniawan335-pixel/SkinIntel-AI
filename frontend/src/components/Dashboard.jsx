@@ -23,8 +23,11 @@ import {
     Calendar,
     X,
     Pencil,
-    Trash2
+    Trash2,
+    ShieldAlert,
+    MessageCircle
 } from 'lucide-react';
+import BroadcastBanner from './BroadcastBanner';
 import { translations } from '../utils/translations';
 import AddPetModal from './AddPetModal';
 import jsPDF from 'jspdf';
@@ -96,6 +99,13 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
             bg: "bg-indigo-100",
             title: t.profile.title,
             desc: t.profile.subtitle
+        },
+        {
+            id: 'support',
+            icon: <MessageCircle className="w-6 h-6 text-purple-600" />,
+            bg: "bg-purple-100",
+            title: 'Support Center',
+            desc: 'File or track complaints'
         }
     ];
 
@@ -107,12 +117,13 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
         } else if (actionId === 'find_vets') {
             if (onNavigate) onNavigate('find-vet');
         } else if (actionId === 'consultation') {
-            // "Book Consultation" goes to veterinarians page without map
             if (onNavigate) onNavigate('book_consultation');
         } else if (actionId === 'history') {
             if (onNavigate) onNavigate('medical-history');
         } else if (actionId === 'profile') {
             if (onNavigate) onNavigate('profile');
+        } else if (actionId === 'support') {
+            if (onNavigate) onNavigate('support');
         }
     };
 
@@ -203,7 +214,11 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
     };
 
     return (
-        <div className={`min-h-screen bg-[#FFF7ED] ${language === 'ur' ? 'font-noto-nastaliq text-right' : ''}`}>
+        <div className={`min-h-screen bg-[#FFF7ED] relative ${language === 'ur' ? 'font-noto-nastaliq text-right' : ''}`}>
+            
+            
+            {/* Dashboard Navbar */}
+
             {/* Dashboard Navbar */}
             <nav className="bg-white border-b border-gray-100 sticky top-0 z-50">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between">
@@ -258,7 +273,19 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
                                 onClick={() => onNavigate && onNavigate('profile')}
                                 className="w-10 h-10 bg-gray-200 rounded-full flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-orange-500 transition-all duration-200 cursor-pointer hover:bg-gray-300"
                             >
-                                <User className="w-6 h-6 text-gray-500" />
+                                {user?.profile_photo ? (
+                                    <img
+                                        src={user.profile_photo.startsWith('http') ? user.profile_photo : `http://127.0.0.1:8000${user.profile_photo}`}
+                                        alt="Profile"
+                                        className="w-full h-full object-cover"
+                                        onError={(e) => {
+                                            e.target.onerror = null;
+                                            e.target.src = 'https://ui-avatars.com/api/?name=' + encodeURIComponent(userName) + '&background=random';
+                                        }}
+                                    />
+                                ) : (
+                                    <User className="w-6 h-6 text-gray-500" />
+                                )}
                             </button>
                             <span className="text-sm font-bold text-gray-700 hidden sm:block capitalize">
                                 {userName}
@@ -331,7 +358,8 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
                     </div>
 
                     {/* Middle Column - Main Dashboard Content */}
-                    <div className="xl:col-span-9 space-y-8">
+                    <div className="xl:col-span-9 space-y-6">
+                        <BroadcastBanner userRole="owner" />
                         {/* Welcome Banner */}
                         <div className="bg-orange-600 rounded-2xl p-8 text-white flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-lg">
                             <div>
@@ -373,177 +401,11 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
                             </div>
                         </div>
 
-                        {/* My Appointments Section - only shown AFTER payment */}
-                        <div>
-                            <div className="mb-6">
-                                <h2 className="text-xl font-bold text-gray-900">My Upcoming Sessions</h2>
-                                <p className="text-gray-500">Confirmed sessions ready to join — payment completed</p>
-                            </div>
-
-                            {(() => {
-                                // Only show consultations that are paid / in_session / confirmed (post-payment)
-                                const upcomingSessions = consultations.filter(
-                                    c => c.status === 'paid' || c.status === 'in_session' || c.status === 'confirmed'
-                                );
-                                return upcomingSessions.length === 0 ? (
-                                <div className="bg-white border border-gray-100 rounded-2xl p-8 text-center mb-8">
-                                    <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                                        <Calendar className="w-8 h-8 text-orange-500" />
-                                    </div>
-                                    <p className="text-gray-500 font-medium mb-2">No Upcoming Sessions</p>
-                                    <p className="text-sm text-gray-400 mb-4">Book a consultation and complete payment to see your sessions here</p>
-                                    <button
-                                        onClick={() => onNavigate && onNavigate('veterinarians')}
-                                        className="px-6 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 transition-all duration-200 shadow-md hover:shadow-lg"
-                                    >
-                                        Find a Vet
-                                    </button>
-                                </div>
-                            ) : (
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-                                    {upcomingSessions.map((c) => (
-                                        <div key={c.id} className="bg-white border border-green-200 rounded-2xl p-5 hover:shadow-lg transition-all duration-300">
-                                            <div className="flex items-start justify-between mb-3">
-                                                <div className="flex items-center gap-3">
-                                                    <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
-                                                        <CheckCircle className="w-5 h-5 text-green-600" />
-                                                    </div>
-                                                    <div>
-                                                        <h3 className="font-bold text-gray-900">Dr. {c.vet_name}</h3>
-                                                        <p className="text-xs text-gray-500">{c.pet_name} • {c.pet_type}</p>
-                                                    </div>
-                                                </div>
-                                                <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-100 text-green-700">
-                                                    {c.status === 'in_session' ? '🎥 In Session' : '✅ Ready to Join'}
-                                                </span>
-                                            </div>
-
-                                            {c.condition && (
-                                                <p className="text-sm text-gray-500 mb-3 bg-gray-50 rounded-lg px-3 py-2">
-                                                    <span className="font-medium">Condition:</span> {c.condition}
-                                                </p>
-                                            )}
-
-                                            <div className="flex items-center justify-between mb-3">
-                                                <span className="font-bold text-gray-900">PKR {c.total_amount}</span>
-                                                <span className="text-xs text-gray-400">
-                                                    {new Date(c.created_at).toLocaleDateString()}
-                                                </span>
-                                            </div>
-
-                                            <button
-                                                onClick={() => onJoinConsultation && onJoinConsultation(c)}
-                                                className="w-full flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 text-white font-bold py-2.5 rounded-xl text-sm transition-all shadow-lg shadow-orange-500/20 hover:scale-[1.02]"
-                                            >
-                                                <Video size={16} /> Join Session
-                                            </button>
-                                        </div>
-                                    ))}
-                                </div>
-                            );
-                            })()}
-                        </div>
-
-                        {/* ── My Consultation Requests ─────────────────────── */}
-                        {/* Only shown BEFORE payment: pending, accepted, rejected */}
-                        <div>
-                            <div className="mb-6">
-                                <h2 className="text-xl font-bold text-gray-900">My Consultation Requests</h2>
-                                <p className="text-gray-500">Requests awaiting vet response or your payment</p>
-                            </div>
-
-                            {(() => {
-                                const prePaymentConsultations = consultations.filter(
-                                    c => c.status === 'pending' || c.status === 'accepted' || c.status === 'rejected'
-                                );
-                                return prePaymentConsultations.length === 0 ? (
-                                    <div className="bg-white border border-gray-100 rounded-2xl p-8 text-center mb-8">
-                                        <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                                            <Stethoscope className="w-8 h-8 text-orange-500" />
-                                        </div>
-                                        <p className="text-gray-500 font-medium mb-2">No Pending Requests</p>
-                                        <p className="text-sm text-gray-400 mb-4">Send a consultation request to a vet to get started</p>
-                                        <button
-                                            onClick={() => onNavigate && onNavigate('veterinarians')}
-                                            className="px-6 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 transition-all duration-200"
-                                        >
-                                            Find a Vet
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-                                        {prePaymentConsultations.map((c) => {
-                                            const statusConfig = {
-                                                pending:  { label: 'Waiting for vet…',    badge: 'bg-yellow-100 text-yellow-700', icon: '⏳' },
-                                                accepted: { label: 'Accepted — Pay Now!', badge: 'bg-blue-100 text-blue-700',    icon: '✅' },
-                                                rejected: { label: 'Request Rejected',    badge: 'bg-red-100 text-red-700',      icon: '❌' },
-                                            };
-                                            const cfg = statusConfig[c.status] || statusConfig.pending;
-                                            return (
-                                                <div key={c.id} className="bg-white border border-gray-100 rounded-2xl p-5 hover:shadow-lg transition-all">
-                                                    <div className="flex items-start justify-between mb-3">
-                                                        <div>
-                                                            <h3 className="font-bold text-gray-900">Dr. {c.vet_name}</h3>
-                                                            <p className="text-xs text-gray-500">{c.pet_name} • {c.pet_type}</p>
-                                                        </div>
-                                                        <span className={`px-2 py-1 rounded-full text-xs font-bold ${cfg.badge}`}>
-                                                            {cfg.icon} {cfg.label}
-                                                        </span>
-                                                    </div>
-
-                                                    {c.condition && (
-                                                        <p className="text-sm text-gray-500 mb-3 bg-gray-50 rounded-lg px-3 py-2">
-                                                            <span className="font-medium">Condition:</span> {c.condition}
-                                                        </p>
-                                                    )}
-
-                                                    <div className="flex items-center justify-between mb-3">
-                                                        <span className="font-bold text-gray-900">PKR {c.total_amount}</span>
-                                                        <span className="text-xs text-gray-400">
-                                                            {new Date(c.created_at).toLocaleDateString()}
-                                                        </span>
-                                                    </div>
-
-                                                    {/* Actions */}
-                                                    <div className="flex gap-2">
-                                                        {c.status === 'accepted' && (
-                                                            <button
-                                                                onClick={() => onPayConsultation && onPayConsultation(c)}
-                                                                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded-xl text-sm transition-all shadow-lg shadow-blue-200"
-                                                            >
-                                                                💳 Pay Now
-                                                            </button>
-                                                        )}
-                                                        {c.status === 'pending' && (
-                                                            <button
-                                                                onClick={() => onCancelAppointment && onCancelAppointment(c.id, 'consultation')}
-                                                                className="flex-1 bg-white border border-red-200 text-red-600 font-bold py-2 rounded-xl text-sm hover:bg-red-50 transition-all flex items-center justify-center gap-1"
-                                                            >
-                                                                <X size={14} /> Cancel Request
-                                                            </button>
-                                                        )}
-                                                        {c.status === 'rejected' && (
-                                                            <button
-                                                                onClick={() => onNavigate && onNavigate('veterinarians')}
-                                                                className="flex-1 bg-gray-100 text-gray-600 font-bold py-2 rounded-xl text-sm hover:bg-gray-200 transition-all"
-                                                            >
-                                                                Try Another Vet
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                );
-                            })()}
-                        </div>
-
                         {/* ── My Pets & Recent Diagnosis ──────────────── */}
-                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-2">
                             {/* My Pets */}
                             <div>
-                                <div className="flex items-center justify-between mb-6">
+                                <div className="flex items-center justify-between mb-3">
                                     <h2 className="text-xl font-bold text-gray-900">{t.myPets}</h2>
                                     <button
                                         onClick={() => setIsAddPetOpen(true)}
@@ -553,7 +415,7 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
                                         {t.addPet}
                                     </button>
                                 </div>
-                                <div className="space-y-4 h-[500px] overflow-y-auto pr-2 custom-scrollbar">
+                                <div className="space-y-4 h-[400px] overflow-y-auto pr-2 custom-scrollbar">
                                     {myPets.length === 0 ? (
                                         <div className="bg-white border border-gray-100 rounded-2xl p-8 text-center flex flex-col items-center justify-center h-full">
                                             <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -602,8 +464,8 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
 
                             {/* Recent AI Diagnosis */}
                             <div>
-                                <h2 className="text-xl font-bold text-gray-900 mb-6">{t.recentDiagnosis}</h2>
-                                <div className="space-y-4 h-[500px] overflow-y-auto pr-2 custom-scrollbar">
+                                <h2 className="text-xl font-bold text-gray-900 mb-3">{t.recentDiagnosis}</h2>
+                                <div className="space-y-4 h-[400px] overflow-y-auto pr-2 custom-scrollbar">
                                     {recentDiagnoses.length === 0 ? (
                                         <div className="bg-white border border-gray-100 rounded-2xl p-8 text-center">
                                             <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -662,6 +524,184 @@ const Dashboard = ({ onLogout, userName = "John Smith", language = 'en', setLang
                                 </div>
                             </div>
                         </div>
+
+                        {/* ── Sessions & Requests Grid ────────────────── */}
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                            {/* My Appointments Section - only shown AFTER payment */}
+                            <div>
+                                <div className="mb-3">
+                                    <h2 className="text-xl font-bold text-gray-900">My Upcoming Sessions</h2>
+                                    <p className="text-gray-500">Confirmed sessions ready to join — payment completed</p>
+                                </div>
+
+                                {(() => {
+                                    // Only show consultations that are paid / in_session / confirmed (post-payment)
+                                    const upcomingSessions = consultations.filter(
+                                        c => c.status === 'paid' || c.status === 'in_session' || c.status === 'confirmed'
+                                    );
+                                    return upcomingSessions.length === 0 ? (
+                                    <div className="bg-white border border-gray-100 rounded-2xl p-8 text-center h-[400px] flex flex-col items-center justify-center">
+                                        <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                            <Calendar className="w-8 h-8 text-orange-500" />
+                                        </div>
+                                        <p className="text-gray-500 font-medium mb-2">No Upcoming Sessions</p>
+                                        <p className="text-sm text-gray-400 mb-4 text-center px-4">Book a consultation and complete payment to see your sessions here</p>
+                                        <button
+                                            onClick={() => onNavigate && onNavigate('veterinarians')}
+                                            className="px-6 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 transition-all duration-200 shadow-md hover:shadow-lg"
+                                        >
+                                            Find a Vet
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-4 h-[400px] overflow-y-auto pr-2 custom-scrollbar">
+                                        {upcomingSessions.map((c) => (
+                                            <div key={c.id} className="bg-white border border-green-200 rounded-2xl p-5 hover:shadow-lg transition-all duration-300">
+                                                <div className="flex items-start justify-between mb-3">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
+                                                            <CheckCircle className="w-5 h-5 text-green-600" />
+                                                        </div>
+                                                        <div>
+                                                            <h3 className="font-bold text-gray-900">Dr. {c.vet_name}</h3>
+                                                            <p className="text-xs text-gray-500">{c.pet_name} • {c.pet_type}</p>
+                                                        </div>
+                                                    </div>
+                                                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-100 text-green-700">
+                                                        {c.status === 'in_session' ? '🎥 In Session' : '✅ Ready to Join'}
+                                                    </span>
+                                                </div>
+
+                                                {c.condition && (
+                                                    <p className="text-sm text-gray-500 mb-3 bg-gray-50 rounded-lg px-3 py-2">
+                                                        <span className="font-medium">Condition:</span> {c.condition}
+                                                    </p>
+                                                )}
+
+                                                <div className="flex items-center justify-between mb-3">
+                                                    <span className="font-bold text-gray-900">PKR {c.total_amount}</span>
+                                                    <span className="text-xs text-gray-400">
+                                                        {new Date(c.created_at).toLocaleDateString()}
+                                                    </span>
+                                                </div>
+
+                                                <button
+                                                    onClick={() => onJoinConsultation && onJoinConsultation(c)}
+                                                    className="w-full flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 text-white font-bold py-2.5 rounded-xl text-sm transition-all shadow-lg shadow-orange-500/20 hover:scale-[1.02]"
+                                                >
+                                                    <Video size={16} /> Join Session
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                );
+                                })()}
+                            </div>
+
+                            {/* ── My Consultation Requests ─────────────────────── */}
+                            <div>
+                                <div className="mb-3">
+                                    <h2 className="text-xl font-bold text-gray-900">My Consultation Requests</h2>
+                                    <p className="text-gray-500">Requests awaiting vet response</p>
+                                </div>
+
+                                {(() => {
+                                    const prePaymentConsultations = consultations.filter(
+                                        c => c.status === 'pending' || c.status === 'accepted' || c.status === 'rejected'
+                                    );
+                                    return prePaymentConsultations.length === 0 ? (
+                                        <div className="bg-white border border-gray-100 rounded-2xl p-8 text-center h-[400px] flex flex-col items-center justify-center">
+                                            <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                                <Stethoscope className="w-8 h-8 text-orange-500" />
+                                            </div>
+                                            <p className="text-gray-500 font-medium mb-2">No Pending Requests</p>
+                                            <p className="text-sm text-gray-400 mb-4 text-center px-4">Send a consultation request to a vet to get started</p>
+                                            <button
+                                                onClick={() => onNavigate && onNavigate('veterinarians')}
+                                                className="px-6 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold hover:bg-orange-600 transition-all duration-200"
+                                            >
+                                                Find a Vet
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-4 h-[400px] overflow-y-auto pr-2 custom-scrollbar">
+                                            {prePaymentConsultations.map((c) => {
+                                                const statusConfig = {
+                                                    pending:  { label: 'Waiting for vet…',    badge: 'bg-yellow-100 text-yellow-700', icon: '⏳' },
+                                                    accepted: { label: 'Accepted — Pay Now!', badge: 'bg-blue-100 text-blue-700',    icon: '✅' },
+                                                    rejected: { label: 'Request Rejected',    badge: 'bg-red-100 text-red-700',      icon: '❌' },
+                                                };
+                                                const cfg = statusConfig[c.status] || statusConfig.pending;
+                                                return (
+                                                    <div key={c.id} className="bg-white border border-gray-100 rounded-2xl p-5 hover:shadow-lg transition-all">
+                                                        <div className="flex items-start justify-between mb-3">
+                                                            <div>
+                                                                <h3 className="font-bold text-gray-900">Dr. {c.vet_name}</h3>
+                                                                <p className="text-xs text-gray-500">{c.pet_name} • {c.pet_type}</p>
+                                                            </div>
+                                                            <span className={`px-2 py-1 rounded-full text-xs font-bold ${cfg.badge}`}>
+                                                                {cfg.icon} {cfg.label}
+                                                            </span>
+                                                        </div>
+
+                                                        {c.condition && (
+                                                            <p className="text-sm text-gray-500 mb-3 bg-gray-50 rounded-lg px-3 py-2">
+                                                                <span className="font-medium">Condition:</span> {c.condition}
+                                                            </p>
+                                                        )}
+
+                                                        <div className="flex items-center justify-between mb-3">
+                                                            <span className="font-bold text-gray-900">PKR {c.total_amount}</span>
+                                                            <span className="text-xs text-gray-400">
+                                                                {new Date(c.created_at).toLocaleDateString()}
+                                                            </span>
+                                                        </div>
+
+                                                        {/* Actions */}
+                                                        <div className="flex gap-2">
+                                                            {c.status === 'accepted' && (
+                                                                <button
+                                                                    onClick={() => onPayConsultation && onPayConsultation(c)}
+                                                                    className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded-xl text-sm transition-all shadow-lg shadow-blue-200"
+                                                                >
+                                                                    💳 Pay Now
+                                                                </button>
+                                                            )}
+                                                            {c.status === 'pending' && (
+                                                                <button
+                                                                    onClick={() => onCancelAppointment && onCancelAppointment(c.id, 'consultation')}
+                                                                    className="flex-1 bg-white border border-red-200 text-red-600 font-bold py-2 rounded-xl text-sm hover:bg-red-50 transition-all flex items-center justify-center gap-1"
+                                                                >
+                                                                    <X size={14} /> Cancel Request
+                                                                </button>
+                                                            )}
+                                                            {c.status === 'rejected' && (
+                                                                <>
+                                                                    <button
+                                                                        onClick={() => onNavigate && onNavigate('veterinarians')}
+                                                                        className="flex-1 bg-gray-100 text-gray-600 font-bold py-2 rounded-xl text-sm hover:bg-gray-200 transition-all"
+                                                                    >
+                                                                        Try Another Vet
+                                                                    </button>
+                                                                    <button
+                                                                        onClick={() => onCancelAppointment && onCancelAppointment(c.id, 'consultation')}
+                                                                        className="flex-1 bg-white border border-red-200 text-red-600 font-bold py-2 rounded-xl text-sm hover:bg-red-50 transition-all flex items-center justify-center gap-1"
+                                                                        title="Remove this request"
+                                                                    >
+                                                                        <X size={14} /> Remove
+                                                                    </button>
+                                                                </>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    );
+                                })()}
+                            </div>
+                        </div>
+
 
                         {/* Upcoming Appointments Section Removed */}
                     </div>

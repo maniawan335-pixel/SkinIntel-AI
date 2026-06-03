@@ -20,14 +20,19 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
     const [fullName, setFullName] = useState('');
     const [phoneNumber, setPhoneNumber] = useState('');
     const [licenseNumber, setLicenseNumber] = useState('');
+    const [cnicNumber, setCnicNumber] = useState('');
     const [specialization, setSpecialization] = useState('');
+    const [location, setLocation] = useState('');
 
     // UI State
     const [errorMessage, setErrorMessage] = useState('');
     const [successMessage, setSuccessMessage] = useState('');
     const [showForgotPassword, setShowForgotPassword] = useState(false);
     const [resetEmail, setResetEmail] = useState('');
-    const [verificationDoc, setVerificationDoc] = useState(null);
+    const [documentLicense, setDocumentLicense] = useState(null);
+    const [documentDegree, setDocumentDegree] = useState(null);
+    const [documentId, setDocumentId] = useState(null);
+    const [documentOther, setDocumentOther] = useState(null);
     const [showSpecialtyDropdown, setShowSpecialtyDropdown] = useState(false);
     const [selectedSpecialties, setSelectedSpecialties] = useState([]);
 
@@ -97,11 +102,12 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                 }
 
                 if (role === 'owner') {
-                    if (fullName && email && phoneNumber && password) {
+                    if (fullName && email && phoneNumber && location && password) {
                         await signupUser({
                             full_name: fullName,
                             email,
                             phone: phoneNumber,
+                            location,
                             password
                         });
                         setSuccessMessage(t.auth.success.accountCreated);
@@ -112,15 +118,22 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                 } else {
                     // VET SIGNUP
                     const specString = selectedSpecialties.join(', ');
-                    if (fullName && email && licenseNumber && specString && password && verificationDoc) {
+                    if (fullName && email && licenseNumber && cnicNumber && specString && password && documentLicense && documentDegree && documentId) {
                         const formData = new FormData();
                         formData.append('full_name', fullName);
                         formData.append('email', email);
                         formData.append('license_number', licenseNumber);
+                        formData.append('cnic_number', cnicNumber);
+                        formData.append('location', location);
                         formData.append('specialization', specString);
                         formData.append('password', password);
                         formData.append('phone', phoneNumber || '');
-                        formData.append('verification_doc', verificationDoc);
+                        formData.append('document_license', documentLicense);
+                        formData.append('document_degree', documentDegree);
+                        formData.append('document_id', documentId);
+                        if (documentOther) {
+                            formData.append('document_other', documentOther);
+                        }
                         
                         await vetSignup(formData);
                         setSuccessMessage(t.auth.success?.vetCreated || "Vet account created successfully! Please check your email to verify.");
@@ -303,24 +316,41 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                                 />
                             </div>
                         </div>
-
                         {activeTab === 'signup' && role === 'owner' && (
-                            <div>
-                                <label className="block text-sm font-bold text-gray-700 mb-1.5">{t.auth.phone}</label>
-                                <div className="relative">
-                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                        <Phone className="h-5 w-5 text-gray-400" />
+                            <>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1.5">{t.auth.phone}</label>
+                                    <div className="relative">
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <Phone className="h-5 w-5 text-gray-400" />
+                                        </div>
+                                        <input
+                                            type="tel"
+                                            required
+                                            value={phoneNumber}
+                                            onChange={(e) => setPhoneNumber(e.target.value)}
+                                            className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors"
+                                            placeholder={t.auth.placeholders.phone}
+                                        />
                                     </div>
-                                    <input
-                                        type="tel"
-                                        required
-                                        value={phoneNumber}
-                                        onChange={(e) => setPhoneNumber(e.target.value)}
-                                        className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors"
-                                        placeholder={t.auth.placeholders.phone}
-                                    />
                                 </div>
-                            </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1.5">Location</label>
+                                    <div className="relative">
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <FileText className="h-5 w-5 text-gray-400" />
+                                        </div>
+                                        <input
+                                            type="text"
+                                            required
+                                            value={location}
+                                            onChange={(e) => setLocation(e.target.value)}
+                                            className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors"
+                                            placeholder="e.g. Islamabad, Lahore"
+                                        />
+                                    </div>
+                                </div>
+                            </>
                         )}
 
                         {activeTab === 'signup' && role === 'vet' && (
@@ -338,6 +368,40 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                                             onChange={(e) => setLicenseNumber(e.target.value)}
                                             className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors"
                                             placeholder={t.auth.placeholders.license}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1.5">CNIC Number</label>
+                                    <div className="relative">
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <User className="h-5 w-5 text-gray-400" />
+                                        </div>
+                                        <input
+                                            type="text"
+                                            required
+                                            value={cnicNumber}
+                                            onChange={(e) => setCnicNumber(e.target.value)}
+                                            className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors"
+                                            placeholder="e.g. 12345-6789012-3"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-1.5">Location</label>
+                                    <div className="relative">
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <FileText className="h-5 w-5 text-gray-400" />
+                                        </div>
+                                        <input
+                                            type="text"
+                                            required
+                                            value={location}
+                                            onChange={(e) => setLocation(e.target.value)}
+                                            className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors"
+                                            placeholder="e.g. Islamabad, Lahore"
                                         />
                                     </div>
                                 </div>
@@ -406,19 +470,46 @@ const Login = ({ onLogin, onHome, language = 'en' }) => {
                                     </div>
                                 </div>
 
-                                <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-1.5">Verification Documents</label>
-                                    <div className="relative">
-                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                            <FileText className="h-5 w-5 text-gray-400" />
-                                        </div>
+                                <div className="space-y-4">
+                                    <h3 className="font-bold text-gray-900 border-b border-gray-100 pb-2">Verification Documents</h3>
+                                    
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-700 mb-1.5">CNIC / ID Card <span className="text-red-500">*</span></label>
                                         <input
                                             type="file"
                                             required
-                                            onChange={(e) => setVerificationDoc(e.target.files[0])}
-                                            className="block w-full pl-10 pr-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-colors file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+                                            onChange={(e) => setDocumentId(e.target.files[0])}
+                                            className="block w-full text-sm border border-gray-200 rounded-xl bg-gray-50 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
                                         />
-                                        <p className="text-xs text-gray-500 mt-1">Upload ID or Medical License (PDF/JPG)</p>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-700 mb-1.5">DVM / Medical Degree <span className="text-red-500">*</span></label>
+                                        <input
+                                            type="file"
+                                            required
+                                            onChange={(e) => setDocumentDegree(e.target.files[0])}
+                                            className="block w-full text-sm border border-gray-200 rounded-xl bg-gray-50 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-700 mb-1.5">Veterinary License <span className="text-red-500">*</span></label>
+                                        <input
+                                            type="file"
+                                            required
+                                            onChange={(e) => setDocumentLicense(e.target.files[0])}
+                                            className="block w-full text-sm border border-gray-200 rounded-xl bg-gray-50 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-700 mb-1.5">Other Documents (Optional)</label>
+                                        <input
+                                            type="file"
+                                            onChange={(e) => setDocumentOther(e.target.files[0])}
+                                            className="block w-full text-sm border border-gray-200 rounded-xl bg-gray-50 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200"
+                                        />
                                     </div>
                                 </div>
 

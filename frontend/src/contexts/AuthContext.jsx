@@ -49,12 +49,22 @@ export const AuthProvider = ({ children }) => {
         window.location.href = '/'; // Force redirect to home
     };
 
+    // Update user data in both state and localStorage (e.g. after profile pic change)
+    const updateUser = (partialUpdate) => {
+        setUser(prev => {
+            const updated = { ...prev, ...partialUpdate };
+            localStorage.setItem('petCareUser', JSON.stringify(updated));
+            return updated;
+        });
+    };
+
     const value = {
         user,
         userRole,
         isLoggedIn,
         login,
         logout,
+        updateUser,
         loading
     };
 

@@ -8,9 +8,38 @@ from decimal import Decimal
 
 from .models import Booking, ConsultationRequest, Notification
 from accounts.models import User, Vet, Appointment
+from diagnosis.models import Diagnosis
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
+
+from channels.layers import get_channel_layer
+from asgiref.sync import async_to_sync
+
+def _broadcast_update(user_email, vet_email, action, consultation=None):
+    channel_layer = get_channel_layer()
+    if not channel_layer:
+        return
+        
+    payload = {
+        'type': 'appointment_update',
+        'message': {
+            'action': action,
+            'consultation_id': consultation.id if consultation else None,
+            'consultation': _serialize_consultation(consultation) if consultation else None
+        }
+    }
+    
+    # Send to owner
+    if user_email:
+        owner_group = f"user_{user_email.replace('@', '_').replace('.', '_')}"
+        async_to_sync(channel_layer.group_send)(owner_group, payload)
+        
+    # Send to vet
+    if vet_email:
+        vet_group = f"user_{vet_email.replace('@', '_').replace('.', '_')}"
+        async_to_sync(channel_layer.group_send)(vet_group, payload)
+
 
 def _notify_user(user, message, notif_type, consultation=None):
     """Create a Notification for a pet owner (User)."""
@@ -35,9 +64,13 @@ def _notify_vet(vet, message, notif_type, consultation=None):
 def _serialize_consultation(c):
     return {
         'id': c.id,
+        'session_id': c.session_id,
         'status': c.status,
         'pet_name': c.pet_name,
         'pet_type': c.pet_type,
+        'pet_breed': c.pet_breed,
+        'pet_age': c.pet_age,
+        'pet_gender': c.pet_gender,
         'condition': c.condition,
         'total_amount': str(c.total_amount),
         'vet_share': str(c.vet_share),
@@ -48,6 +81,12 @@ def _serialize_consultation(c):
         'vet_name': c.vet.full_name,
         'vet_email': c.vet.email,
         'appointment_id': c.appointment.id if c.appointment else None,
+        'ai_diagnosis': {
+            'id': c.ai_diagnosis.id,
+            'diagnosis_id': c.ai_diagnosis.diagnosis_id,
+            'disease': c.ai_diagnosis.predicted_disease,
+            'confidence': c.ai_diagnosis.confidence,
+        } if c.ai_diagnosis else None,
         'created_at': c.created_at.isoformat(),
         'updated_at': c.updated_at.isoformat(),
     }
@@ -66,14 +105,10 @@ def request_consultation(request):
     vet_email   = data.get('vet_email')
     pet_name    = data.get('pet_name', '')
     pet_type    = data.get('pet_type', '')
+    pet_breed   = data.get('pet_breed', '')
+    pet_age     = data.get('pet_age', '')
+    pet_gender  = data.get('pet_gender', '')
     condition   = data.get('condition', '')
-    price_str   = str(data.get('price', '0')).replace('PKR', '').replace('$', '').strip()
-
-    try:
-        amount = Decimal(price_str)
-    except Exception:
-        amount = Decimal('1000')
-
     owner = User.objects.filter(email=owner_email).first()
     vet   = Vet.objects.filter(email=vet_email).first()
 
@@ -82,13 +117,26 @@ def request_consultation(request):
     if not vet:
         return Response({'error': 'Vet not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    # Use vet's actual fee from database instead of frontend-provided price
+    amount = Decimal(str(vet.consultation_fee or '1000'))
+
+    # Attach AI diagnosis if provided
+    ai_diagnosis_id = data.get('diagnosis_id')
+    ai_diagnosis = None
+    if ai_diagnosis_id:
+        ai_diagnosis = Diagnosis.objects.filter(id=ai_diagnosis_id).first()
+
     consultation = ConsultationRequest.objects.create(
         pet_owner=owner,
         vet=vet,
         pet_name=pet_name,
         pet_type=pet_type,
+        pet_breed=pet_breed,
+        pet_age=pet_age,
+        pet_gender=pet_gender,
         condition=condition,
         total_amount=amount,
+        ai_diagnosis=ai_diagnosis,
         status='pending'
     )
 
@@ -99,6 +147,8 @@ def request_consultation(request):
         'request_received',
         consultation
     )
+
+    _broadcast_update(owner.email, vet.email, 'request_consultation', consultation)
 
     return Response({
         'message': 'Consultation request sent successfully.',
@@ -124,6 +174,8 @@ def accept_consultation(request, pk):
         consultation
     )
 
+    _broadcast_update(consultation.pet_owner.email, consultation.vet.email, 'accept_consultation', consultation)
+
     return Response({
         'message': 'Consultation accepted.',
         'consultation': _serialize_consultation(consultation)
@@ -148,6 +200,8 @@ def reject_consultation(request, pk):
         consultation
     )
 
+    _broadcast_update(consultation.pet_owner.email, consultation.vet.email, 'reject_consultation', consultation)
+
     return Response({
         'message': 'Consultation rejected.',
         'consultation': _serialize_consultation(consultation)
@@ -166,18 +220,23 @@ def cancel_consultation(request, pk):
     if consultation.pet_owner.email != request.user.email:
         return Response({'error': 'Unauthorized'}, status=status.HTTP_403_FORBIDDEN)
 
-    if consultation.status not in ['pending', 'accepted']:
+    prev_status = consultation.status
+
+    if consultation.status not in ['pending', 'accepted', 'rejected']:
         return Response({'error': 'Cannot cancel a paid or completed consultation'}, status=status.HTTP_400_BAD_REQUEST)
 
     consultation.status = 'cancelled'
     consultation.save()
 
-    _notify_vet(
-        consultation.vet,
-        f"The consultation request for {consultation.pet_name} has been cancelled by the owner.",
-        'request_cancelled',
-        consultation
-    )
+    if prev_status != 'rejected':
+        _notify_vet(
+            consultation.vet,
+            f"The consultation request for {consultation.pet_name} has been cancelled by the owner.",
+            'request_cancelled',
+            consultation
+        )
+
+    _broadcast_update(consultation.pet_owner.email, consultation.vet.email, 'cancel_consultation', consultation)
 
     return Response({
         'message': 'Consultation cancelled.',
@@ -209,6 +268,8 @@ def complete_consultation(request, pk):
         consultation
     )
 
+    _broadcast_update(consultation.pet_owner.email, consultation.vet.email, 'complete_consultation', consultation)
+
     return Response({
         'message': 'Consultation marked as completed.',
         'consultation': _serialize_consultation(consultation)
@@ -229,6 +290,8 @@ def start_consultation(request, pk):
     if consultation.appointment:
         consultation.appointment.status = 'in_session'
         consultation.appointment.save()
+
+    _broadcast_update(consultation.pet_owner.email, consultation.vet.email, 'start_consultation', consultation)
 
     return Response({
         'message': 'Consultation started.',
@@ -299,6 +362,9 @@ def create_payment(request):
         vet_email=vet.email,
         pet_name=consultation.pet_name,
         pet_type=consultation.pet_type or '',
+        pet_breed=consultation.pet_breed or '',
+        pet_age=consultation.pet_age or '',
+        pet_gender=consultation.pet_gender or '',
         appointment_type='Video Consultation',
         date=str(consultation.created_at.date()),
         condition=consultation.condition or '',
@@ -407,6 +473,13 @@ def execute_payment(request):
                 f"Payment received from {consultation.pet_owner.full_name} for {consultation.pet_name}. Session is now live.",
                 'payment_received',
                 consultation
+            )
+            _broadcast_update(consultation.pet_owner.email, consultation.vet.email, 'execute_payment', consultation)
+            
+            from accounts.models import Activity
+            Activity.objects.create(
+                activity_type='payment',
+                message=f"Payment of PKR {consultation.total_amount} confirmed for Dr. {consultation.vet.full_name} by {consultation.pet_owner.full_name}"
             )
         except ConsultationRequest.DoesNotExist:
             pass

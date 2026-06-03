@@ -166,13 +166,24 @@ export const submitVetReview = async (payload) => {
 };
 
 // Pets
-export const getPets = async () => {
+export const getPets = async (ownerEmail = '') => {
     try {
-        const response = await api.get(`/pets/`);
+        const url = ownerEmail ? `/pets/?owner_email=${ownerEmail}` : '/pets/';
+        const response = await api.get(url);
         return response.data;
     } catch (error) {
         console.error("Error fetching pets:", error);
-        return []; // Return empty array on error to prevent crash
+        return [];
+    }
+};
+
+export const getPetByName = async (ownerEmail, petName) => {
+    try {
+        const response = await api.get(`/pets/get-by-name/?owner_email=${ownerEmail}&pet_name=${petName}`);
+        return response.data;
+    } catch (error) {
+        console.error("Error fetching pet by name:", error);
+        return null;
     }
 };
 
@@ -237,7 +248,7 @@ export const updateProfile = async (profileData) => {
         if (profileData instanceof FormData) {
             config = { headers: { 'Content-Type': 'multipart/form-data' } };
         }
-        const response = await api.put(`/accounts/profile/`, data, config);
+        const response = await api.put(`accounts/profile/`, data, config);
         return response.data;
     } catch (error) {
         throw new Error(JSON.stringify(error.response?.data || error.message));
@@ -544,6 +555,36 @@ export const getUnreadCount = async () => {
         return response.data;
     } catch (error) {
         throw new Error(JSON.stringify(error.response?.data || error.message));
+    }
+};
+
+// ─── Vet Payment Account ──────────────────────────────────────────────────────
+export const getVetPaymentAccount = async () => {
+    try {
+        const response = await api.get('/accounts/vet/payment-account/');
+        return response.data;
+    } catch (error) {
+        throw new Error(JSON.stringify(error.response?.data || error.message));
+    }
+};
+
+export const updateVetPaymentAccount = async (data) => {
+    try {
+        const response = await api.put('/accounts/vet/payment-account/', data);
+        return response.data;
+    } catch (error) {
+        throw new Error(JSON.stringify(error.response?.data || error.message));
+    }
+};
+
+export const getBroadcasts = async (target) => {
+    try {
+        const url = target ? `/admin/broadcasts/?target=${target}` : '/admin/broadcasts/';
+        const response = await api.get(url);
+        return response.data;
+    } catch (error) {
+        console.error("Error fetching broadcasts:", error);
+        return [];
     }
 };
 

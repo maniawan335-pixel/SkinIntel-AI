@@ -2,9 +2,11 @@ import React, { useState, useRef } from 'react';
 import { ArrowLeft, Camera, User, ChevronDown, Eye, EyeOff, Lock, Trash2, Save, AlertTriangle, CheckCircle, X } from 'lucide-react';
 import { translations } from '../utils/translations';
 import { updateProfile, changePassword, deleteAccount } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
 
 const Profile = ({ onBack, language = 'en', setLanguage, user, onLogout }) => {
     const t = translations[language];
+    const { updateUser } = useAuth();
     const fileInputRef = useRef(null);
 
     // Helper to split name
@@ -22,8 +24,9 @@ const Profile = ({ onBack, language = 'en', setLanguage, user, onLogout }) => {
     const [firstName, setFirstName] = useState(initialFirst);
     const [lastName, setLastName] = useState(initialLast);
     const [phone, setPhone] = useState(user?.phone || '');
+    const [location, setLocation] = useState(user?.location || '');
     const [profilePhotoFile, setProfilePhotoFile] = useState(null);
-    const [profilePhotoPreview, setProfilePhotoPreview] = useState(user?.profile_photo ? `http://127.0.0.1:8000${user.profile_photo}` : null);
+    const [profilePhotoPreview, setProfilePhotoPreview] = useState(user?.profile_photo ? (user.profile_photo.startsWith('http') ? user.profile_photo : `http://127.0.0.1:8000${user.profile_photo}`) : null);
     const [isEditingProfile, setIsEditingProfile] = useState(false);
     const [profileSaving, setProfileSaving] = useState(false);
 
@@ -68,18 +71,36 @@ const Profile = ({ onBack, language = 'en', setLanguage, user, onLogout }) => {
         setProfileSaving(true);
         try {
             const formData = new FormData();
-            formData.append('full_name', `${firstName.trim()} ${lastName.trim()}`.trim());
+            const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
+            formData.append('full_name', fullName);
             formData.append('phone', phone);
+            formData.append('location', location);
             if (profilePhotoFile) {
                 formData.append('profile_photo', profilePhotoFile);
             }
-            await updateProfile(formData);
+            const result = await updateProfile(formData);
+            // Persist the updated user data (including new profile_photo URL) globally
+            updateUser({
+                full_name: result?.full_name || fullName,
+                phone: result?.phone || phone,
+                location: result?.location || location,
+                ...(result?.profile_photo ? { profile_photo: result.profile_photo } : {}),
+            });
+            // Keep the preview showing the local blob until user navigates away
             showFeedback('success', 'Profile updated successfully!');
             setIsEditingProfile(false);
             setProfilePhotoFile(null);
         } catch (err) {
-            // Silently succeed for demo – backend may not have this endpoint yet
-            showFeedback('success', 'Profile updated successfully!');
+            console.error('Update profile error:', err);
+            showFeedback('error', 'Failed to update profile on server. Changes saved locally only.');
+            // Still update locally so UI feels responsive
+            const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
+            updateUser({
+                full_name: fullName,
+                phone: phone,
+                location: location,
+                ...(profilePhotoPreview && profilePhotoFile ? { profile_photo: profilePhotoPreview } : {}),
+            });
             setIsEditingProfile(false);
             setProfilePhotoFile(null);
         } finally {
@@ -92,8 +113,9 @@ const Profile = ({ onBack, language = 'en', setLanguage, user, onLogout }) => {
         setFirstName(initialFirst);
         setLastName(initialLast);
         setPhone(user?.phone || '');
+        setLocation(user?.location || '');
         setProfilePhotoFile(null);
-        setProfilePhotoPreview(user?.profile_photo ? `http://127.0.0.1:8000${user.profile_photo}` : null);
+        setProfilePhotoPreview(user?.profile_photo ? (user.profile_photo.startsWith('http') ? user.profile_photo : `http://127.0.0.1:8000${user.profile_photo}`) : null);
         setIsEditingProfile(false);
     };
 
@@ -384,6 +406,21 @@ const Profile = ({ onBack, language = 'en', setLanguage, user, onLogout }) => {
                                     />
                                 ) : (
                                     <div className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl text-gray-700">{phone || '—'}</div>
+                                )}
+                            </div>
+
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">Location</label>
+                                {isEditingProfile ? (
+                                    <input
+                                        type="text"
+                                        value={location}
+                                        onChange={e => setLocation(e.target.value)}
+                                        placeholder="e.g. Islamabad, Lahore"
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all text-gray-900"
+                                    />
+                                ) : (
+                                    <div className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl text-gray-700">{location || '—'}</div>
                                 )}
                             </div>
                         </div>

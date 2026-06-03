@@ -1,6 +1,11 @@
 from django.db.models import Avg
 from rest_framework import serializers
-from .models import User, Vet, Appointment, Review
+from .models import User, Vet, Appointment, Review, Broadcast
+
+class BroadcastSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Broadcast
+        fields = '__all__'
 
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
@@ -15,10 +20,11 @@ class VetSerializer(serializers.ModelSerializer):
     class Meta:
         model = Vet
         fields = [
-            'id', 'full_name', 'email', 'phone', 'license_number', 
-            'specialization', 'experience', 'clinic_name', 'clinic_address', 
+            'id', 'full_name', 'email', 'phone', 'cnic_number', 'license_number', 
+            'specialization', 'experience', 'clinic_name', 'clinic_address', 'location', 
             'is_available', 'password', 'headline', 'bio', 'profile_photo', 
-            'consultation_fee', 'average_rating', 'review_count'
+            'consultation_fee', 'average_rating', 'review_count',
+            'document_license', 'document_degree', 'document_id', 'document_other'
         ]
         extra_kwargs = {
             'password': {'write_only': True},

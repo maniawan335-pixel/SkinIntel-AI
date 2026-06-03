@@ -2,7 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { X, Calendar, Clock, User, Stethoscope, PawPrint } from 'lucide-react';
 import { translations } from '../utils/translations';
 
-const BookingModal = ({ isOpen, onClose, vetName, vetEmail, onConfirm, language = 'en', myPets = [] }) => {
+const BookingModal = ({ 
+    isOpen, onClose, vetName, vetEmail, vetFee, onConfirm, 
+    language = 'en', myPets = [], initialSymptoms = '', diagnosisId = null 
+}) => {
     if (!isOpen) return null;
 
     const t = translations[language];
@@ -30,7 +33,11 @@ const BookingModal = ({ isOpen, onClose, vetName, vetEmail, onConfirm, language 
     const [petBreed, setPetBreed] = useState(hasPets ? (myPets[0].breed || '') : '');
 
     // Symptoms
-    const [symptoms, setSymptoms] = useState('');
+    const [symptoms, setSymptoms] = useState(initialSymptoms);
+
+    useEffect(() => {
+        if (initialSymptoms) setSymptoms(initialSymptoms);
+    }, [initialSymptoms]);
 
     const handlePetSelect = (e) => {
         const petId = parseInt(e.target.value);
@@ -53,13 +60,14 @@ const BookingModal = ({ isOpen, onClose, vetName, vetEmail, onConfirm, language 
             date,
             time,
             type,
-            price: '$45',
+            price: vetFee || '1000',
             petName,
             petType,
             petAge,
             petGender,
             petBreed,
-            symptoms
+            symptoms,
+            diagnosisId
         });
     };
 
@@ -219,7 +227,7 @@ const BookingModal = ({ isOpen, onClose, vetName, vetEmail, onConfirm, language 
                         {/* Summary Price */}
                         <div className="bg-gradient-to-r from-orange-50 to-orange-100 p-4 rounded-xl flex justify-between items-center border border-orange-200">
                             <span className="font-bold text-gray-700">Total Price (Video Call)</span>
-                            <span className="font-bold text-2xl text-orange-600">$45</span>
+                            <span className="font-bold text-2xl text-orange-600">PKR {vetFee || "1000"}</span>
                         </div>
 
                         {/* Actions */}

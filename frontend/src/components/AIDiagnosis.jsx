@@ -24,7 +24,7 @@ import { diseaseData } from '../utils/diseaseData';
 import { generateDiagnosisPDF } from '../utils/generatePdf';
 import DiagnosisResults from './AIDiagnosis/DiagnosisResults';
 
-const AIDiagnosis = ({ onBack, language = 'en', myPets = [], user }) => {
+const AIDiagnosis = ({ onBack, language = 'en', myPets = [], user, onBookConsultation }) => {
     const t = translations[language];
     const [dragActive, setDragActive] = useState(false);
     const [selectedFile, setSelectedFile] = useState(null);
@@ -266,6 +266,7 @@ const AIDiagnosis = ({ onBack, language = 'en', myPets = [], user }) => {
                 petBreed={petBreed}
                 petAge={petAge}
                 language={language}
+                onBookConsultation={onBookConsultation}
             />
         );
     }
@@ -416,7 +417,7 @@ const AIDiagnosis = ({ onBack, language = 'en', myPets = [], user }) => {
                         <div className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm">
                             <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
                                 <AlertTriangle size={20} className="text-red-500" />
-                                Check Symptoms
+                                Select Symptoms
                             </h2>
                             <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                                 {Object.keys(checkpoints).map((key) => (

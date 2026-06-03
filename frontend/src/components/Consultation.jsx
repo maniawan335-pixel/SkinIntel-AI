@@ -3,10 +3,10 @@ import {
     ArrowLeft, Mic, MicOff, Video as VideoIcon, VideoOff, Share2, Download,
     PhoneOff, Camera, Image as ImageIcon, ChevronDown, Loader2, Send, Smile,
     Paperclip, Info, MessageSquare, Stethoscope, FileText as FileTextIcon, Star,
-    X, CheckCircle
+    X, CheckCircle, MapPin
 } from 'lucide-react';
 import { translations } from '../utils/translations';
-import { getVeterinarians, getPets, getDiagnoses, issuePrescription, getAppointment, updateAppointmentStatus, submitVetReview, startConsultation, completeConsultation } from '../utils/api';
+import { getVeterinarians, getPets, getPetByName, getDiagnoses, issuePrescription, getAppointment, updateAppointmentStatus, submitVetReview, startConsultation, completeConsultation } from '../utils/api';
 import AgoraConsultation from './AgoraConsultation';
 
 const Consultation = ({ onBack, onEndCall, language = 'en', setLanguage, pet, appointment, userRole }) => {
@@ -27,28 +27,34 @@ const Consultation = ({ onBack, onEndCall, language = 'en', setLanguage, pet, ap
 
     useEffect(() => {
         if (appointment) {
-            if (userRole !== 'vet' && appointment?.vet_email) {
+            const targetVetEmail = appointment?.vet_email || appointment?.vetEmail;
+            if (userRole !== 'vet' && targetVetEmail) {
                 getVeterinarians().then(vets => {
-                    const currentVet = vets.find(v => v.email === appointment.vet_email);
+                    const currentVet = vets.find(v => v.email === targetVetEmail);
                     if (currentVet) {
                         setVetDetails({
                             ...currentVet,
-                            rating: 4.8,
-                            reviews: Math.floor(Math.random() * 50) + 10,
-                            consultations: Math.floor(Math.random() * 200) + 50,
-                            specialties: currentVet.specialization ? currentVet.specialization.split(',').map(s=>s.trim()) : ["General Practice"]
+                            rating: currentVet.rating || 4.8,
+                            reviews: currentVet.review_count || 0,
+                            experience: currentVet.experience || "5+",
+                            consultations: currentVet.consultations_count || 0,
+                            specialties: currentVet.specialization ? currentVet.specialization.split(',').map(s=>s.trim()) : ["General Practice"],
+                            image: currentVet.profile_photo || currentVet.image || `https://ui-avatars.com/api/?name=${encodeURIComponent(currentVet.full_name)}&background=FED7AA&color=C2410C&size=150`,
+                            bio: currentVet.bio || "Dedicated to providing compassionate care for your pets."
                         });
                     }
                 }).catch(e => console.error("Could not fetch vet details", e));
-            } else if (userRole === 'vet' && appointment?.userEmail) {
-                getPets().then(pets => {
-                    const petData = pets.find(p => p.name === appointment.petName) || pets[0];
+            } else if (userRole === 'vet' && (appointment?.user_email || appointment?.userEmail)) {
+                const targetUserEmail = appointment?.user_email || appointment?.userEmail;
+                const targetPetName = appointment?.pet_name || appointment?.petName;
+                
+                getPetByName(targetUserEmail, targetPetName).then(petData => {
                     if (petData) {
                         setPatientPet({
                             name: petData.name,
                             breed: petData.breed,
                             age: petData.age,
-                            image: petData.image ? `http://127.0.0.1:8000${petData.image}` : null,
+                            image: petData.image ? (petData.image.startsWith('http') ? petData.image : `http://127.0.0.1:8000${petData.image}`) : null,
                             weight: petData.weight,
                             gender: petData.gender,
                         });
@@ -206,6 +212,31 @@ const Consultation = ({ onBack, onEndCall, language = 'en', setLanguage, pet, ap
         }, 3000);
         return () => clearInterval(interval);
     }, [appointment, prescription, callStatus]);
+
+    // Real-time listener for prescription updates
+    useEffect(() => {
+        const handleRealtimeUpdate = async (e) => {
+            const data = e.detail;
+            if (data?.action === 'issue_prescription' && appointment?.id) {
+                try {
+                    const refreshedApt = await getAppointment(appointment.id);
+                    if (refreshedApt.prescription_diagnosis && !prescription) {
+                        setPrescription({
+                            diagnosis: refreshedApt.prescription_diagnosis,
+                            medications: refreshedApt.prescription_medications || [],
+                            notes: refreshedApt.prescription_notes,
+                            date: refreshedApt.prescription_date,
+                        });
+                    }
+                } catch (err) {
+                    console.error("Error fetching updated prescription", err);
+                }
+            }
+        };
+
+        window.addEventListener('appointment_update', handleRealtimeUpdate);
+        return () => window.removeEventListener('appointment_update', handleRealtimeUpdate);
+    }, [appointment, prescription]);
 
     const submitRating = async () => {
         if (rating > 0 && appointment?.vet_email) {
@@ -584,37 +615,37 @@ const Consultation = ({ onBack, onEndCall, language = 'en', setLanguage, pet, ap
                                         <>
                                             <div className="flex flex-col items-center mb-8">
                                                 <div className="w-24 h-24 rounded-full overflow-hidden border-4 border-white shadow-lg mb-3">
-                                                    <img src={(patientPet || pet)?.image || "https://images.unsplash.com/photo-1552053831-71594a27632d?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80"} alt={(patientPet || pet)?.name || appointment?.petName || "Pet"} className="w-full h-full object-cover" />
+                                                    <img src={(patientPet || pet)?.image || "https://images.unsplash.com/photo-1552053831-71594a27632d?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80"} alt={(patientPet || pet)?.name || appointment?.pet_name || "Pet"} className="w-full h-full object-cover" />
                                                 </div>
-                                                <h4 className="text-xl font-bold text-gray-900">{(patientPet || pet)?.name || appointment?.petName || "Unknown Pet"}</h4>
-                                                <p className="text-gray-500">{(patientPet || pet)?.breed || appointment?.petType || "Unknown Breed"}</p>
-                                                <span className="mt-2 bg-gray-100 text-gray-600 px-3 py-1 text-xs rounded-full font-bold">Owner: {appointment?.petOwner || "Unknown"}</span>
+                                                <h4 className="text-xl font-bold text-gray-900">{(patientPet || pet)?.name || appointment?.pet_name || "Unknown Pet"}</h4>
+                                                <p className="text-gray-500">{(patientPet || pet)?.breed || appointment?.pet_breed || appointment?.pet_type || "Unknown Breed"}</p>
+                                                <span className="mt-2 bg-gray-100 text-gray-600 px-3 py-1 text-xs rounded-full font-bold">Owner: {appointment?.pet_owner || appointment?.pet_owner_name || "Unknown"}</span>
                                             </div>
                                             <div className="flex justify-between mb-8 text-gray-800 font-medium px-4">
                                                 <div className="space-y-1 text-center">
                                                     <p className="text-xs uppercase tracking-wider text-gray-400">{text.age || "Age"}</p>
-                                                    <p className="text-xl font-bold">{(patientPet || pet)?.age || "N/A"}</p>
+                                                    <p className="text-xl font-bold">{(patientPet || pet)?.age || appointment?.pet_age || "N/A"}</p>
                                                 </div>
                                                 <div className="w-px bg-gray-100"></div>
                                                 <div className="space-y-1 text-center">
                                                     <p className="text-xs uppercase tracking-wider text-gray-400">Gender</p>
-                                                    <p className="text-xl font-bold">{(patientPet || pet)?.gender || "N/A"}</p>
+                                                    <p className="text-xl font-bold capitalize">{(patientPet || pet)?.gender || appointment?.pet_gender || "N/A"}</p>
                                                 </div>
                                             </div>
 
                                             <div className="space-y-6">
                                                 {/* Reported Symptoms/Condition */}
-                                                {appointment?.condition && appointment.condition !== "No condition specified" && (
-                                                    <div className="bg-orange-50 p-4 rounded-xl">
-                                                        <h5 className="font-bold text-orange-900 mb-2 flex items-center gap-2 text-sm">
-                                                            <Info size={16} />
-                                                            Reported Symptoms & Condition
-                                                        </h5>
-                                                        <p className="text-orange-800 text-sm leading-relaxed">
-                                                            {appointment.condition}
-                                                        </p>
-                                                    </div>
-                                                )}
+                                                <div className="bg-orange-50 p-4 rounded-xl">
+                                                    <h5 className="font-bold text-orange-900 mb-2 flex items-center gap-2 text-sm">
+                                                        <Info size={16} />
+                                                        Reported Symptoms & Condition
+                                                    </h5>
+                                                    <p className="text-orange-800 text-sm leading-relaxed">
+                                                        {appointment?.condition && appointment.condition !== "No condition specified" 
+                                                            ? appointment.condition 
+                                                            : "No specific symptoms reported by the owner."}
+                                                    </p>
+                                                </div>
 
                                                 {/* Previous AI Diagnoses */}
                                                 {recentDiagnoses.length > 0 && (
@@ -643,17 +674,25 @@ const Consultation = ({ onBack, onEndCall, language = 'en', setLanguage, pet, ap
                                         <>
                                             <div className="flex flex-col items-center mb-6">
                                                 <div className="w-24 h-24 rounded-full overflow-hidden border-4 border-white shadow-lg mb-3">
-                                                    <img src="https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80" alt="Veterinarian" className="w-full h-full object-cover" />
+                                                    <img src={vetDetails?.image || "https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80"} alt="Veterinarian" className="w-full h-full object-cover" />
                                                 </div>
                                                 <h4 className="text-xl font-bold text-gray-900">
-                                                    {vetDetails?.full_name ? (vetDetails.full_name.startsWith('Dr.') ? vetDetails.full_name : `Dr. ${vetDetails.full_name}`) : (appointment?.vet_full_name || appointment?.vet_email || "Dr. Veterinarian")}
+                                                    {vetDetails?.full_name ? (vetDetails.full_name.startsWith('Dr.') ? vetDetails.full_name : `Dr. ${vetDetails.full_name}`) : (appointment?.vet_name || appointment?.vet_email || "Loading...")}
                                                 </h4>
-                                                <p className="text-gray-500 font-medium">{vetDetails?.specialties?.[0] || 'Veterinary Specialist'}</p>
+                                                <p className="text-gray-500 font-medium">{vetDetails?.specialization || vetDetails?.specialties?.[0] || 'Veterinary Specialist'}</p>
+                                                
+                                                {(vetDetails?.location || vetDetails?.clinic_address) && (
+                                                    <p className="text-gray-500 text-sm flex items-center gap-1 mt-1">
+                                                        <MapPin size={14} className="text-orange-400" />
+                                                        {vetDetails.location || vetDetails.clinic_address}
+                                                    </p>
+                                                )}
+
                                                 
                                                 <div className="flex items-center justify-center gap-1 mt-2 text-yellow-500 font-bold bg-yellow-50 px-3 py-1 rounded-full">
                                                     <Star size={14} className="fill-current" />
-                                                    <span>{vetDetails?.rating || "4.8"}</span>
-                                                    <span className="text-gray-500 font-normal text-xs ml-1">({vetDetails?.reviews || "34"} reviews)</span>
+                                                    <span>{vetDetails?.rating || "5.0"}</span>
+                                                    <span className="text-gray-500 font-normal text-xs ml-1">({vetDetails?.reviews || "0"} reviews)</span>
                                                 </div>
                                             </div>
 
@@ -661,18 +700,18 @@ const Consultation = ({ onBack, onEndCall, language = 'en', setLanguage, pet, ap
                                             <div className="flex justify-between mb-8 text-gray-800 font-medium px-4">
                                                 <div className="space-y-1 text-center">
                                                     <p className="text-xs uppercase tracking-wider text-gray-400">Experience</p>
-                                                    <p className="text-lg font-bold">{vetDetails?.experience || "5+"} yrs</p>
+                                                    <p className="text-lg font-bold">{vetDetails?.experience || "..."} yrs</p>
                                                 </div>
                                                 <div className="w-px bg-gray-100"></div>
                                                 <div className="space-y-1 text-center">
                                                     <p className="text-xs uppercase tracking-wider text-gray-400">Consults</p>
-                                                    <p className="text-lg font-bold">{vetDetails?.consultations || "120"}+</p>
+                                                    <p className="text-lg font-bold">{vetDetails?.consultations || "0"}+</p>
                                                 </div>
                                                 <div className="w-px bg-gray-100"></div>
                                                 <div className="space-y-1 text-center">
                                                     <p className="text-xs uppercase tracking-wider text-gray-400">Clinic</p>
                                                     <p className="text-sm font-bold truncate w-24" title={vetDetails?.clinic_name || "Virtual"}>
-                                                        {vetDetails?.clinic_name || "Virtual"}
+                                                        {vetDetails?.clinic_name || vetDetails?.clinicName || "Virtual Clinic"}
                                                     </p>
                                                 </div>
                                             </div>
@@ -682,9 +721,9 @@ const Consultation = ({ onBack, onEndCall, language = 'en', setLanguage, pet, ap
                                                 <div>
                                                     <h5 className="font-bold text-gray-900 mb-3 text-sm">Skills & Expertise</h5>
                                                     <div className="flex flex-wrap gap-2">
-                                                        {(vetDetails?.specialties || ["General Checkup", "Dermatology", "Nutrition"]).map((spec, i) => (
+                                                        {(vetDetails?.specialties || (vetDetails?.specialization ? vetDetails.specialization.split(',') : ["General Practice"])).map((spec, i) => (
                                                             <span key={i} className="px-3 py-1.5 bg-orange-50 text-orange-600 text-xs rounded-lg font-bold border border-orange-100 shadow-sm">
-                                                                {spec}
+                                                                {spec.trim()}
                                                             </span>
                                                         ))}
                                                     </div>
@@ -696,7 +735,7 @@ const Consultation = ({ onBack, onEndCall, language = 'en', setLanguage, pet, ap
                                                         About
                                                     </h5>
                                                     <p className="text-gray-600 text-sm leading-relaxed">
-                                                        Committed to the health and well-being of your pets. Specializing in diagnosing and treating all forms of skin conditions, allergies, and providing general health feedback during video consultations.
+                                                        {vetDetails?.bio || "Loading doctor information..."}
                                                     </p>
                                                 </div>
                                             </div>

@@ -1,6 +1,8 @@
 from django.db import models
 from accounts.models import User, Vet, Appointment
 from decimal import Decimal
+import random
+import string
 
 
 class Booking(models.Model):
@@ -54,14 +56,24 @@ class ConsultationRequest(models.Model):
     vet         = models.ForeignKey(Vet,  on_delete=models.CASCADE, related_name='consultation_requests')
     pet_name    = models.CharField(max_length=100)
     pet_type    = models.CharField(max_length=100, blank=True, null=True)
+    pet_breed   = models.CharField(max_length=100, blank=True, null=True)
+    pet_age     = models.CharField(max_length=50, blank=True, null=True)
+    pet_gender  = models.CharField(max_length=20, blank=True, null=True)
     condition   = models.TextField(blank=True, null=True)
     status      = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    session_id  = models.CharField(max_length=30, unique=True, blank=True, null=True)
 
     total_amount  = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
     vet_share     = models.DecimalField(max_digits=10, decimal_places=2, editable=False, default=Decimal('0.00'))
     admin_share   = models.DecimalField(max_digits=10, decimal_places=2, editable=False, default=Decimal('0.00'))
 
     safepay_tracker = models.CharField(max_length=255, blank=True, null=True)
+
+    # Attach AI Diagnosis
+    ai_diagnosis = models.ForeignKey(
+        'diagnosis.Diagnosis', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='consultations'
+    )
 
     # Link to Appointment once created
     appointment = models.OneToOneField(
@@ -77,6 +89,12 @@ class ConsultationRequest(models.Model):
             amount_decimal = Decimal(str(self.total_amount))
             self.vet_share  = amount_decimal * Decimal('0.85')
             self.admin_share = amount_decimal * Decimal('0.15')
+        # Auto-generate session_id on first save
+        if not self.session_id:
+            suffix = ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
+            vet_part = f'V{self.vet_id}' if self.vet_id else 'V0'
+            owner_part = f'O{self.pet_owner_id}' if self.pet_owner_id else 'O0'
+            self.session_id = f'CONS-{vet_part}-{owner_part}-{suffix}'
         super().save(*args, **kwargs)
 
     def __str__(self):

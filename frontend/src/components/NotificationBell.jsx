@@ -44,6 +44,13 @@ const NotificationBell = ({ user, userRole = 'owner', onNavigate }) => {
         return () => clearInterval(interval);
     }, [user?.email, userRole]);
 
+    // Listen for real-time websocket updates from ConsultationContext
+    useEffect(() => {
+        const handleUpdate = () => fetchNotifications();
+        window.addEventListener('appointment_update', handleUpdate);
+        return () => window.removeEventListener('appointment_update', handleUpdate);
+    }, [user?.email]);
+
     // Close on outside click
     useEffect(() => {
         const handler = (e) => {

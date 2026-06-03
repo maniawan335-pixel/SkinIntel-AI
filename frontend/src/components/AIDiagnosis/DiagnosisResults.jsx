@@ -17,7 +17,8 @@ const DiagnosisResults = ({
     petType,
     petBreed,
     petAge,
-    language
+    language,
+    onBookConsultation
 }) => {
     const [activeTab, setActiveTab] = useState('preview');
 
@@ -172,6 +173,14 @@ const DiagnosisResults = ({
                                 <Share2 size={18} />
                                 Share Results with Vet
                             </button>
+
+                            <button
+                                onClick={() => onBookConsultation && onBookConsultation(diagnosisResult)}
+                                className="w-full flex items-center justify-center gap-2 px-5 py-3 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl transition-all duration-200 shadow-lg shadow-orange-500/20 hover:shadow-xl hover:scale-[1.02]"
+                            >
+                                <Stethoscope size={18} />
+                                Book Professional Consultation
+                            </button>
                         </div>
                     </div>
 
@@ -261,17 +270,26 @@ const DiagnosisResults = ({
                                         <div>
                                             <h4 className="font-bold text-gray-800 mb-3">{text.followUp}</h4>
                                             <div className="space-y-3">
-                                                <div className="bg-green-100 p-3 rounded-lg flex items-center gap-3 text-green-900 font-medium">
+                                                <div 
+                                                    onClick={() => { setActiveTab('full_report'); setTimeout(() => document.getElementById('treatment-section')?.scrollIntoView({behavior: 'smooth'}), 100); }}
+                                                    className="bg-green-100 p-3 rounded-lg flex items-center gap-3 text-green-900 font-medium cursor-pointer hover:bg-green-200 transition-colors"
+                                                >
                                                     <div className="w-5 h-5 rounded-full border-2 border-green-500 flex items-center justify-center">
                                                         <CheckCircle size={12} className="text-green-600" />
                                                     </div>
                                                     {text.applyTreatment}
                                                 </div>
-                                                <div className="bg-orange-100 p-3 rounded-lg flex items-center gap-3 text-orange-900 font-medium">
+                                                <div 
+                                                    onClick={() => { setActiveTab('full_report'); setTimeout(() => document.getElementById('symptoms-section')?.scrollIntoView({behavior: 'smooth'}), 100); }}
+                                                    className="bg-orange-100 p-3 rounded-lg flex items-center gap-3 text-orange-900 font-medium cursor-pointer hover:bg-orange-200 transition-colors"
+                                                >
                                                     <div className="w-5 h-5 rounded-full border-2 border-orange-400 flex items-center justify-center text-orange-500 text-xs">!</div>
                                                     {text.monitorSymptoms}
                                                 </div>
-                                                <div className="bg-rose-100 p-3 rounded-lg flex items-center gap-3 text-rose-900 font-medium">
+                                                <div 
+                                                    onClick={() => onBookConsultation && onBookConsultation(diagnosisResult)}
+                                                    className="bg-rose-100 p-3 rounded-lg flex items-center gap-3 text-rose-900 font-medium cursor-pointer hover:bg-rose-200 transition-colors"
+                                                >
                                                     <div className="w-5 h-5 rounded-full border-2 border-rose-400 flex items-center justify-center text-rose-500 text-xs">!</div>
                                                     {text.vetConsultation}
                                                 </div>
@@ -297,7 +315,7 @@ const DiagnosisResults = ({
 
                                         {/* Symptoms List */}
                                         {diagnosisResult?.symptoms && (
-                                            <div className="mb-6">
+                                            <div className="mb-6" id="symptoms-section">
                                                 <h4 className="font-bold text-gray-900 mb-3 flex items-center gap-2">
                                                     <AlertTriangle size={18} className="text-orange-500" />
                                                     Common Symptoms
@@ -315,7 +333,7 @@ const DiagnosisResults = ({
 
                                         {/* Treatment Guidelines */}
                                         {diagnosisResult?.treatment && (
-                                            <div className="mb-6">
+                                            <div className="mb-6" id="treatment-section">
                                                 <h4 className="font-bold text-gray-900 mb-3 flex items-center gap-2">
                                                     <Stethoscope size={18} className="text-blue-500" />
                                                     Treatment Guidelines

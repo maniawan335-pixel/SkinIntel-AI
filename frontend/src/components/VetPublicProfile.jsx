@@ -84,7 +84,14 @@ const VetPublicProfile = ({ email, onBack, onBook, language = 'en' }) => {
                             )}
                         </div>
 
-                        <h1 className="text-2xl font-bold text-gray-900 mb-1">Dr. {vet.full_name}</h1>
+                        <div className="flex items-center justify-center gap-2 mb-1">
+                            <h1 className="text-2xl font-bold text-gray-900">Dr. {vet.full_name}</h1>
+                            {vet.is_approved && (
+                                <svg className="w-6 h-6 text-green-500" viewBox="0 0 24 24" fill="currentColor">
+                                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" />
+                                </svg>
+                            )}
+                        </div>
                         <p className="text-orange-600 font-bold text-sm mb-4 uppercase tracking-wider">{vet.specialization}</p>
                         
                         <div className="flex justify-center mb-6">
@@ -174,10 +181,16 @@ const VetPublicProfile = ({ email, onBack, onBook, language = 'en' }) => {
                                             </div>
                                             <div className="bg-gray-50 p-6 rounded-2xl border border-gray-100">
                                                 <h4 className="font-bold text-gray-800 mb-1">{vet.clinic_name || "Private Practice"}</h4>
-                                                <p className="text-sm text-gray-600 flex items-start gap-2">
+                                                <p className="text-sm text-gray-600 flex items-start gap-2 mb-2">
                                                     <MapPin size={16} className="mt-0.5 text-gray-400 shrink-0" />
                                                     {vet.clinic_address || "Address not provided."}
                                                 </p>
+                                                {vet.location && (
+                                                    <p className="text-sm text-gray-600 flex items-start gap-2">
+                                                        <MapPin size={16} className="mt-0.5 text-gray-400 shrink-0" />
+                                                        <span className="font-bold">{vet.location}</span>
+                                                    </p>
+                                                )}
                                             </div>
                                         </section>
 
